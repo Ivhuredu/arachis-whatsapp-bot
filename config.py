@@ -32,7 +32,8 @@ TWO_FORMULAS_PRICE = 5.0
 TEN_FORMULAS_PRICE = 10.0
 ALL_FORMULAS_PRICE = 20.0
 
-LIVE_TRAINING_PRICE = 12.0
+VIDEO_LIBRARY_PRICE = 12.0
+LIVE_TRAINING_PRICE = VIDEO_LIBRARY_PRICE  # Backward compatibility
 
 # Keep these for existing customers / old accounts
 BASIC_PRICE = 5.0
@@ -485,5 +486,7 @@ SPICE_MODULES = [
     "royco_style_soup",
     "sauce_spice_base"
 ]
+
+
 
 
