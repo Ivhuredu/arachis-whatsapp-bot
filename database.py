@@ -378,6 +378,50 @@ def init_db():
         CREATE INDEX IF NOT EXISTS idx_live_training_status
         ON live_training_classes (status, scheduled_at)
     """)
+
+    # Video Library compatibility: older databases may not have duration_minutes.
+    c.execute("""
+        ALTER TABLE live_training_classes
+        ADD COLUMN IF NOT EXISTS duration_minutes INTEGER DEFAULT 120
+    """)
+
+    # Permanent, per-video student entitlements. Existing rows are preserved.
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS live_training_access (
+            id BIGSERIAL PRIMARY KEY,
+            phone TEXT NOT NULL,
+            class_id BIGINT NOT NULL,
+            payment_reference TEXT,
+            created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (phone, class_id)
+        )
+    """)
+    c.execute("""
+        CREATE INDEX IF NOT EXISTS idx_live_training_access_phone
+        ON live_training_access (phone)
+    """)
+    c.execute("""
+        CREATE INDEX IF NOT EXISTS idx_live_training_access_class
+        ON live_training_access (class_id)
+    """)
+
+    # Per-video questions and instructor replies. Existing discussions remain.
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS live_training_messages (
+            id BIGSERIAL PRIMARY KEY,
+            class_id BIGINT NOT NULL,
+            phone TEXT NOT NULL,
+            message TEXT NOT NULL,
+            message_type VARCHAR(20) DEFAULT 'comment',
+            reply_to_id BIGINT,
+            created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    c.execute("""
+        CREATE INDEX IF NOT EXISTS idx_live_training_messages_class_created
+        ON live_training_messages (class_id, created_at)
+    """)
+
     c.execute("""
     CREATE TABLE IF NOT EXISTS training_events (
         id SERIAL PRIMARY KEY,
@@ -547,5 +591,7 @@ def init_db():
     
     conn.commit()
     DATABASE_POOL.putconn(conn)
+
+
 
 
