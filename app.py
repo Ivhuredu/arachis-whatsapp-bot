@@ -9702,7 +9702,12 @@ def paynow_status():
 
     poll_url, current_status = row
     if current_status == "paid":
-        return jsonify({"success": True, "status": "paid"})
+        # Re-run the idempotent grant to repair transactions marked paid by
+        # the older implementation before access was successfully created.
+        applied = apply_paynow_payment(reference)
+        if applied:
+            return jsonify({"success": True, "status": "paid"})
+        return jsonify({"success": True, "status": "pending", "message": "Payment is confirmed; access is being repaired."})
 
     try:
         response = requests.post(poll_url, timeout=15)
@@ -9745,12 +9750,22 @@ def paynow_status():
 
 @app.route("/paynow/result", methods=["POST"])
 def paynow_result():
-    # The ONLY authoritative signal. Never fulfil from /paynow/return below —
-    # that's just where the customer lands and proves nothing.
-    parsed = verify_paynow_response(request.get_data(as_text=True), PAYNOW_INTEGRATION_KEY)
-    if parsed and parsed.get("status", "").lower() in PAYNOW_PAID_STATUSES:
-        apply_paynow_payment(parsed.get("reference", ""))
-    return "OK", 200  # always 200, even on a bad hash — a 4xx just triggers 10 retries
+    # Paynow resulturl is authoritative; the return URL is not proof of payment.
+    raw_body = request.get_data(as_text=True)
+    parsed = verify_paynow_response(raw_body, PAYNOW_INTEGRATION_KEY)
+    if not parsed:
+        print("PAYNOW CALLBACK REJECTED: invalid or missing hash.")
+        return "OK", 200
+
+    status_word = str(parsed.get("status", "")).strip().lower()
+    reference = str(parsed.get("reference", "")).strip()
+    if status_word in PAYNOW_PAID_STATUSES:
+        applied = apply_paynow_payment(reference)
+        if not applied:
+            print("PAYNOW CALLBACK: payment confirmed but fulfilment failed; it remains retryable:", reference)
+    else:
+        print("PAYNOW CALLBACK STATUS:", reference, status_word)
+    return "OK", 200  # Paynow retries are not useful for invalid hashes; app polling retries fulfilment.
 
 
 @app.route("/paynow/return")
