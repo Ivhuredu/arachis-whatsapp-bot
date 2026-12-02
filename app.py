@@ -396,52 +396,34 @@ def get_all_prices():
 
 
 def send_pdf(phone, pdf_url, caption):
+    """Send lesson notes as a WhatsApp document.
 
-    if whatsapp_media_disabled_for(phone):
-        send_message(
-            phone,
-            "📱 *ARACHIS APP REQUIRED / APP YAVA KUSHANDISWA*\n\n"
-            "🇬🇧 *English Instructions:*\n"
-            "PDF notes are no longer sent directly on WhatsApp.\n\n"
-            "To read this lesson:\n"
-            "1️⃣ Go back to the main menu by typing *MENU*\n"
-            "2️⃣ Choose option *10 - Download App*\n"
-            "3️⃣ Download and install the Arachis App\n"
-            "4️⃣ Open the app\n"
-            "5️⃣ Log in using your approved WhatsApp number\n"
-            "6️⃣ Open your lessons inside the app\n\n"
-            "🇿🇼 *Mirairo yeShona:*\n"
-            "Hatichatumiri maPDF notes paWhatsApp.\n\n"
-            "Kuti uverenge lesson iyi:\n"
-            "1️⃣ Nyora *MENU* kuti udzokere ku main menu\n"
-            "2️⃣ Sarudza option *10 - Download App*\n"
-            "3️⃣ Download woisa Arachis App mufoni yako\n"
-            "4️⃣ Vhura app\n"
-            "5️⃣ Log in nenumber yako yakatenderwa yawakashandisa paWhatsApp\n"
-            "6️⃣ Wobva wavhura ma lessons ako muApp\n\n"
-            "🤖 AI support ichiri kushanda pano paWhatsApp."
-        )
-        return
-
+    Lesson access is checked by the caller. This helper must not disable PDFs
+    globally based on the old media cutoff date.
+    """
     url = f"https://graph.facebook.com/v18.0/{PHONE_NUMBER_ID}/messages"
-
     headers = {
         "Authorization": f"Bearer {WHATSAPP_TOKEN}",
         "Content-Type": "application/json"
     }
-
     payload = {
         "messaging_product": "whatsapp",
         "to": phone.replace("+", ""),
         "type": "document",
-        "document": {
-            "link": pdf_url,
-            "caption": caption
-        }
+        "document": {"link": pdf_url, "caption": safe_text(caption)[:1000]}
     }
-
-    response = requests.post(url, headers=headers, json=payload, timeout=15)
-    print(response.text)
+    try:
+        response = requests.post(url, headers=headers, json=payload, timeout=20)
+        print("PDF SEND STATUS:", phone, response.status_code)
+        print("PDF SEND RESPONSE:", response.text[:1000])
+        if response.status_code not in (200, 201):
+            log_activity(phone, "send_pdf_failed", response.text[:500])
+            return False
+        return True
+    except Exception as e:
+        print("PDF SEND ERROR:", phone, type(e).__name__, str(e)[:500])
+        log_activity(phone, "send_pdf_exception", str(e)[:500])
+        return False
 
 def send_voice(phone, audio_url):
 
@@ -754,28 +736,10 @@ def apply_paynow_payment(reference):
     if not student_phone:
         student_phone = old_phone
 
-    if current_status == "paid":
-        release_db(conn)
-        return True
-
-    # Mark this transaction as paid exactly once
-    c.execute("""
-        UPDATE paynow_transactions
-        SET
-            status='paid',
-            updated_at=CURRENT_TIMESTAMP
-        WHERE reference=%s
-          AND status != 'paid'
-        RETURNING reference
-    """, (reference,))
-
-    won_race = c.fetchone()
-
-    conn.commit()
+    # Keep paid transactions eligible for idempotent entitlement repair.
+    # The paid flag is now committed together with the access grant below.
+    was_paid = str(current_status or "").lower() == "paid"
     release_db(conn)
-
-    if not won_race:
-        return True
 
     # ==========================================
     # LIVE TRAINING PAYMENT
@@ -830,16 +794,28 @@ def apply_paynow_payment(reference):
             reference
         ))
 
+        c.execute("""
+            UPDATE paynow_transactions
+            SET status='paid', updated_at=CURRENT_TIMESTAMP
+            WHERE reference=%s
+        """, (reference,))
         conn.commit()
         release_db(conn)
 
-        send_message(
-            student_phone,
+        if not was_paid:
+            send_message(
+                student_phone,
             "🎉 *VIDEO PURCHASE SUCCESSFUL!*\n\n"
             "💵 Amount Paid: $5\n"
             "✅ You now have lifetime access to this video.\n\n"
-            "Open the ProSkill App and watch it whenever you want."
-        )
+                "Open the ProSkill App and watch it whenever you want."
+            )
+            send_admin_alert(
+                "VIDEO PAYMENT APPROVED",
+                f"Student: {student_phone}\nVideo/Class ID: {class_id}\n"
+                f"Amount: $5.00\nPaynow reference: {reference}\n"
+                "Access: lifetime video access granted"
+            )
 
         log_activity(
             student_phone,
@@ -938,6 +914,11 @@ def apply_paynow_payment(reference):
             WHERE phone=%s
         """, (student_phone,))
 
+        c.execute("""
+            UPDATE paynow_transactions
+            SET status='paid', updated_at=CURRENT_TIMESTAMP
+            WHERE reference=%s
+        """, (reference,))
         conn.commit()
         release_db(conn)
 
@@ -948,15 +929,23 @@ def apply_paynow_payment(reference):
             "formula_all": 20.0
         }[base_package]
 
-        send_message(
-            student_phone,
-            "🎉 *PAYMENT SUCCESSFUL!*\n\n"
+        if not was_paid:
+            send_message(
+                student_phone,
+                "🎉 *PAYMENT SUCCESSFUL!*\n\n"
             f"📚 Formula Package: {base_package.replace('_', ' ').title()}\n"
             f"💵 Paid: ${formula_amount:.2f}\n\n"
             f"✅ {len(selected_modules)} formula(s) unlocked.\n"
             "📱 Open the Arachis App to access your lessons."
         )
 
+        if not was_paid:
+            send_admin_alert(
+                "FORMULA PAYMENT APPROVED",
+                f"Student: {student_phone}\nPackage: {base_package}\n"
+                f"Amount: ${formula_amount:.2f}\n"
+                f"Formulas unlocked: {len(selected_modules)}\nPaynow reference: {reference}"
+            )
         log_activity(student_phone, "formula_package_payment", reference)
         return True
 
@@ -978,6 +967,11 @@ def apply_paynow_payment(reference):
     conn = get_db()
     c = conn.cursor()
 
+    c.execute("""
+        INSERT INTO users (phone, state, payment_status, is_paid)
+        VALUES (%s, 'main', 'approved', 1)
+        ON CONFLICT (phone) DO NOTHING
+    """, (student_phone,))
     c.execute("""
         UPDATE users
         SET
@@ -1004,6 +998,11 @@ def apply_paynow_payment(reference):
 
     activated_user = c.fetchone()
 
+    c.execute("""
+        UPDATE paynow_transactions
+        SET status='paid', updated_at=CURRENT_TIMESTAMP
+        WHERE reference=%s
+    """, (reference,))
     conn.commit()
     release_db(conn)
 
@@ -1021,9 +1020,10 @@ def apply_paynow_payment(reference):
     # Notify student
     # ------------------------------------------
 
-    send_message(
-        student_phone,
-        "🎉 *PAYMENT SUCCESSFUL!*\n\n"
+    if not was_paid:
+        send_message(
+            student_phone,
+            "🎉 *PAYMENT SUCCESSFUL!*\n\n"
         f"Package: *{package.upper()}*\n\n"
         "✅ Your payment has been confirmed by Paynow.\n"
         "✅ Your package is now active.\n"
@@ -1035,6 +1035,13 @@ def apply_paynow_payment(reference):
     # Log payment
     # ------------------------------------------
 
+    if not was_paid:
+        send_admin_alert(
+            "PAYNOW PAYMENT APPROVED",
+            f"Student: {student_phone}\nPayment number: {payment_phone or student_phone}\n"
+            f"Package: {package.upper()}\nPaynow reference: {reference}\n"
+            "Access: package activated"
+        )
     log_activity(
         student_phone,
         "paynow_payment_applied",
@@ -1058,28 +1065,40 @@ def apply_paynow_payment(reference):
 # ADMIN ALERTS
 # =========================
 def send_admin_alert(title, body):
+    """Send admin alerts and report WhatsApp API rejections in Render logs."""
+    if not WHATSAPP_TOKEN or not PHONE_NUMBER_ID:
+        print("ADMIN ALERT CONFIG ERROR: missing WhatsApp token or phone number ID.")
+        return False
 
     url = f"https://graph.facebook.com/v18.0/{PHONE_NUMBER_ID}/messages"
-
     headers = {
         "Authorization": f"Bearer {WHATSAPP_TOKEN}",
         "Content-Type": "application/json"
     }
-
-    text = f"🔔 {title}\n\n{body}"
+    message_text = f"🔔 {title}\n\n{body}"
+    all_sent = True
 
     for admin in ADMIN_NUMBERS:
         payload = {
             "messaging_product": "whatsapp",
-            "to": admin.replace("+",""),
+            "to": admin.replace("+", ""),
             "type": "text",
-            "text": {"body": text}
+            "text": {"body": message_text[:4000]}
         }
-
         try:
-            requests.post(url, headers=headers, json=payload, timeout=10)
+            response = requests.post(url, headers=headers, json=payload, timeout=15)
+            print("ADMIN ALERT STATUS:", admin, response.status_code, response.text[:1000])
+            if response.status_code not in (200, 201):
+                all_sent = False
+                log_activity(admin, "admin_alert_rejected", f"{title}: {response.text[:400]}")
         except Exception as e:
-            print(f"ADMIN ALERT FAILED for {admin}:", e)
+            all_sent = False
+            print(f"ADMIN ALERT FAILED for {admin}:", type(e).__name__, str(e)[:500])
+            try:
+                log_activity(admin, "admin_alert_exception", f"{title}: {str(e)[:400]}")
+            except Exception:
+                pass
+    return all_sent
     
 def send_template(phone, template_name):
 
