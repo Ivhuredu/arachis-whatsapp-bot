@@ -2849,6 +2849,66 @@ def webhook():
     if not user:
         return "OK", 200
 
+    # Admin marketplace moderation commands must bypass conversation states.
+    if incoming.startswith("approve product ") and phone in ADMIN_NUMBERS:
+
+        parts = incoming.split()
+
+        if len(parts) < 3 or not parts[2].isdigit():
+            send_message(phone, "Use: approve product 12")
+            return jsonify({"status": "ok"})
+
+        product_id = int(parts[2])
+        result = approve_marketplace_product(product_id)
+
+        if not result:
+            send_message(phone, "❌ Product not found.")
+            return jsonify({"status": "ok"})
+
+        product_name, seller_phone = result
+
+        send_message(phone, f"✅ Product approved: {product_name}")
+
+        if seller_phone:
+            send_message(
+                seller_phone,
+                f"🎉 Your marketplace product has been approved:\n\n"
+                f"✔ {product_name}\n\n"
+                "It can now appear in Arachis Marketplace."
+            )
+
+        return jsonify({"status": "ok"})
+
+    if incoming.startswith("reject product ") and phone in ADMIN_NUMBERS:
+
+        parts = incoming.split()
+
+        if len(parts) < 3 or not parts[2].isdigit():
+            send_message(phone, "Use: reject product 12")
+            return jsonify({"status": "ok"})
+
+        product_id = int(parts[2])
+        result = reject_marketplace_product(product_id)
+
+        if not result:
+            send_message(phone, "❌ Product not found.")
+            return jsonify({"status": "ok"})
+
+        product_name, seller_phone = result
+
+        send_message(phone, f"❌ Product rejected: {product_name}")
+
+        if seller_phone:
+            send_message(
+                seller_phone,
+                f"Your marketplace product was not approved:\n\n"
+                f"{product_name}\n\n"
+                "Please contact Admin if you need help correcting the listing."
+            )
+
+        return jsonify({"status": "ok"})
+
+
 
     # =========================
     # QUICK LESSON SHORTCUTS
@@ -5033,64 +5093,6 @@ def webhook():
             phone,
             f"✅ Device lock reset for {target}"
         )
-
-        return jsonify({"status": "ok"})
-
-    if incoming.startswith("approve product ") and phone in ADMIN_NUMBERS:
-
-        parts = incoming.split()
-
-        if len(parts) < 3 or not parts[2].isdigit():
-            send_message(phone, "Use: approve product 12")
-            return jsonify({"status": "ok"})
-
-        product_id = int(parts[2])
-        result = approve_marketplace_product(product_id)
-
-        if not result:
-            send_message(phone, "❌ Product not found.")
-            return jsonify({"status": "ok"})
-
-        product_name, seller_phone = result
-
-        send_message(phone, f"✅ Product approved: {product_name}")
-
-        if seller_phone:
-            send_message(
-                seller_phone,
-                f"🎉 Your marketplace product has been approved:\n\n"
-                f"✔ {product_name}\n\n"
-                "It can now appear in Arachis Marketplace."
-            )
-
-        return jsonify({"status": "ok"})
-
-    if incoming.startswith("reject product ") and phone in ADMIN_NUMBERS:
-
-        parts = incoming.split()
-
-        if len(parts) < 3 or not parts[2].isdigit():
-            send_message(phone, "Use: reject product 12")
-            return jsonify({"status": "ok"})
-
-        product_id = int(parts[2])
-        result = reject_marketplace_product(product_id)
-
-        if not result:
-            send_message(phone, "❌ Product not found.")
-            return jsonify({"status": "ok"})
-
-        product_name, seller_phone = result
-
-        send_message(phone, f"❌ Product rejected: {product_name}")
-
-        if seller_phone:
-            send_message(
-                seller_phone,
-                f"Your marketplace product was not approved:\n\n"
-                f"{product_name}\n\n"
-                "Please contact Admin if you need help correcting the listing."
-            )
 
         return jsonify({"status": "ok"})
 
