@@ -805,9 +805,9 @@ def apply_paynow_payment(reference):
         if not was_paid:
             send_message(
                 student_phone,
-            "🎉 *VIDEO PURCHASE SUCCESSFUL!*\n\n"
-            "💵 Amount Paid: $5\n"
-            "✅ You now have lifetime access to this video.\n\n"
+                "🎉 *VIDEO PURCHASE SUCCESSFUL!*\n\n"
+                "💵 Amount Paid: $5\n"
+                "✅ You now have lifetime access to this video.\n\n"
                 "Open the ProSkill App and watch it whenever you want."
             )
             send_admin_alert(
@@ -933,11 +933,11 @@ def apply_paynow_payment(reference):
             send_message(
                 student_phone,
                 "🎉 *PAYMENT SUCCESSFUL!*\n\n"
-            f"📚 Formula Package: {base_package.replace('_', ' ').title()}\n"
-            f"💵 Paid: ${formula_amount:.2f}\n\n"
-            f"✅ {len(selected_modules)} formula(s) unlocked.\n"
-            "📱 Open the Arachis App to access your lessons."
-        )
+                f"📚 Formula Package: {base_package.replace('_', ' ').title()}\n"
+                f"💵 Paid: ${formula_amount:.2f}\n\n"
+                f"✅ {len(selected_modules)} formula(s) unlocked.\n"
+                "📱 Open the ProSkill App to access your lessons."
+            )
 
         if not was_paid:
             send_admin_alert(
@@ -1024,12 +1024,12 @@ def apply_paynow_payment(reference):
         send_message(
             student_phone,
             "🎉 *PAYMENT SUCCESSFUL!*\n\n"
-        f"Package: *{package.upper()}*\n\n"
-        "✅ Your payment has been confirmed by Paynow.\n"
-        "✅ Your package is now active.\n"
-        "✅ Your lessons are unlocked.\n\n"
-        "Type *MENU* to continue."
-    )
+            f"Package: *{package.upper()}*\n\n"
+            "✅ Your payment has been confirmed by Paynow.\n"
+            "✅ Your package is now active.\n"
+            "✅ Your lessons are unlocked.\n\n"
+            "Type *MENU* to continue."
+        )
 
     # ------------------------------------------
     # Log payment
