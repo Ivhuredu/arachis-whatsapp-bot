@@ -522,11 +522,27 @@ def send_audio_series(phone, module):
         else:
             break
 
-    # fallback (if no parts exist)
+    # Fallback to a single audio file when numbered parts are not present.
     if not found:
         clean_url = f"{base_url}/{module}.ogg"
-        versioned_url = clean_url + f"?v={int(time.time())}"
-        send_voice(phone, versioned_url)
+        try:
+            audio_check = requests.get(clean_url, timeout=15)
+            if audio_check.status_code == 200:
+                versioned_url = clean_url + f"?v={int(time.time())}"
+                send_voice(phone, versioned_url)
+            else:
+                send_message(
+                    phone,
+                    "ℹ️ Audio for this lesson is not uploaded yet. "
+                    "You can still use the PDF notes sent below."
+                )
+        except Exception as e:
+            print("AUDIO CHECK ERROR:", module, type(e).__name__, str(e)[:300])
+            send_message(
+                phone,
+                "ℹ️ Audio could not be loaded right now. "
+                "You can still use the PDF notes sent below."
+            )
 
 
 def paynow_hash(values_in_order, integration_key):
@@ -2511,7 +2527,7 @@ def build_whatsapp_lesson_categories(phone):
             f"Package: *{package}*\n"
             "Unlocked lessons with uploaded PDFs: *0*\n\n"
             "There are no unlocked lesson PDFs available for this account yet.\n"
-            "Type *UPGRADE* to view training packages, or *MENU* to return."
+            "Type *MENU* to return, then choose the upgrade option."
         )
 
     text = (
@@ -4571,7 +4587,7 @@ def webhook():
         send_message(phone, build_whatsapp_lesson_list(phone, category_key))
         return jsonify({"status": "ok"})
 
-    elif state.startswith("whatsapp_lesson_list_"):
+    elif isinstance(state, str) and state.startswith("whatsapp_lesson_list_"):
 
         category_key = state.replace("whatsapp_lesson_list_", "", 1)
         lesson_menu = build_whatsapp_lesson_list(phone, category_key)
