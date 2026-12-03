@@ -161,6 +161,30 @@ def get_payment_history(phone, limit=20):
     finally:
         release_db(conn)
 
+def get_student_certificates(phone, limit=50):
+    """Return certificates formally issued to a WhatsApp account."""
+    conn = get_db()
+    try:
+        c = conn.cursor()
+        c.execute("""
+            SELECT certificate_number, student_name, course_name, issued_on, certificate_url
+            FROM student_certificates
+            WHERE phone=%s AND LOWER(COALESCE(status, 'issued')) = 'issued'
+            ORDER BY issued_on DESC NULLS LAST, id DESC
+            LIMIT %s
+        """, (phone, limit))
+        rows = c.fetchall()
+        return [{
+            "certificate_number": row[0] or "",
+            "student_name": row[1] or "",
+            "course_name": row[2] or "",
+            "issued_on": row[3].isoformat() if row[3] else "",
+            "certificate_url": row[4] or ""
+        } for row in rows]
+    finally:
+        release_db(conn)
+
+
 def get_user(phone):
     conn = get_db()
     c = conn.cursor()
