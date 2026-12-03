@@ -4567,7 +4567,7 @@ def webhook():
         category_key = groups[index][0]
         set_state(phone, f"whatsapp_lesson_list_{category_key}")
         send_message(phone, build_whatsapp_lesson_list(phone, category_key))
-        return jsonify({"status": "ok")
+        return jsonify({"status": "ok"})
 
     elif state.startswith("whatsapp_lesson_list_"):
 
