@@ -11804,6 +11804,58 @@ def mobile_marketplace_products():
             "products": []
         }), 500
 
+
+@app.route("/api/mobile/settings", methods=["GET", "POST"])
+def mobile_account_settings():
+    data = request.get_json(silent=True) or {}
+    phone_raw = str(request.args.get("phone") or data.get("phone") or "").strip()
+    device_id = str(request.args.get("device_id") or data.get("device_id") or "").strip()
+    if not phone_raw:
+        return jsonify({"success": False, "message": "WhatsApp phone number is required."}), 400
+    phone = normalize_phone(phone_raw)
+    conn = get_db()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT device_id FROM users WHERE phone=%s", (phone,))
+        user = cur.fetchone()
+        if not user:
+            return jsonify({"success": False, "message": "Account not found."}), 404
+        if not is_admin_phone(phone) and (not device_id or not user[0] or user[0] != device_id):
+            return jsonify({"success": False, "message": "This device is not authorised for this account."}), 403
+
+        if request.method == "POST":
+            language = str(data.get("language", "")).strip().lower()
+            updates = data.get("marketing_updates_enabled")
+            if language and language not in ("english", "shona"):
+                return jsonify({"success": False, "message": "Language must be english or shona."}), 400
+            if updates is not None and not isinstance(updates, bool):
+                return jsonify({"success": False, "message": "marketing_updates_enabled must be true or false."}), 400
+            cur.execute("""
+                INSERT INTO customer_profiles (phone, language, marketing_updates_enabled)
+                VALUES (%s, COALESCE(NULLIF(%s, ''), 'english'), COALESCE(%s, TRUE))
+                ON CONFLICT (phone) DO UPDATE SET
+                    language = CASE WHEN %s = '' THEN customer_profiles.language ELSE %s END,
+                    marketing_updates_enabled = COALESCE(%s, customer_profiles.marketing_updates_enabled),
+                    updated_at = CURRENT_TIMESTAMP
+            """, (phone, language, updates, language, language, updates))
+            conn.commit()
+
+        cur.execute("""
+            SELECT COALESCE(language, 'english'), COALESCE(marketing_updates_enabled, TRUE)
+            FROM customer_profiles WHERE phone=%s
+        """, (phone,))
+        row = cur.fetchone()
+        return jsonify({"success": True, "settings": {
+            "language": row[0] if row else "english",
+            "marketing_updates_enabled": bool(row[1]) if row else True
+        }})
+    except Exception as e:
+        conn.rollback()
+        print("MOBILE SETTINGS ERROR:", type(e).__name__, str(e)[:250])
+        return jsonify({"success": False, "message": "Could not load or save account settings."}), 500
+    finally:
+        release_db(conn)
+
 @app.route("/")
 def home():
     return "Arachis WhatsApp Bot Running"
