@@ -281,6 +281,24 @@ def init_db():
     )
     """)
     c.execute("""
+    CREATE TABLE IF NOT EXISTS student_certificates (
+        id BIGSERIAL PRIMARY KEY,
+        certificate_number TEXT UNIQUE NOT NULL,
+        phone TEXT NOT NULL,
+        student_name TEXT NOT NULL,
+        course_name TEXT NOT NULL,
+        issued_on DATE DEFAULT CURRENT_DATE,
+        certificate_url TEXT NOT NULL,
+        status TEXT DEFAULT 'issued',
+        created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+    )
+    """)
+    c.execute("""
+        CREATE INDEX IF NOT EXISTS idx_student_certificates_phone
+        ON student_certificates (phone, issued_on DESC)
+    """)
+
+    c.execute("""
     CREATE TABLE IF NOT EXISTS paynow_transactions (
         id SERIAL PRIMARY KEY,
         reference TEXT UNIQUE NOT NULL,
