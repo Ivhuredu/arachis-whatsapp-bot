@@ -567,6 +567,8 @@ def init_db():
     )
     """)
     
+    c.execute("""ALTER TABLE customer_profiles ADD COLUMN IF NOT EXISTS marketing_updates_enabled BOOLEAN DEFAULT TRUE""")
+
     # ===============================
     # Upgrade customer_profiles table
     # ===============================
