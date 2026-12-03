@@ -4381,7 +4381,7 @@ def webhook():
 
             send_message(
                 phone,
-                "🏆 Certificates will be downloadable from the ProSkill Practical Training App."
+                build_certificates_message(phone)
             )
 
             return jsonify({"status":"ok"})
