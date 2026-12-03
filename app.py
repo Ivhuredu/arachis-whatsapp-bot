@@ -4340,6 +4340,62 @@ def webhook():
     # ==========================================
     # ACCOUNT
     # ==========================================
+
+    elif state == STATE_ACCOUNT_SETTINGS:
+
+        if incoming == "1":
+            conn = get_db()
+            cur = conn.cursor()
+            cur.execute("""
+                INSERT INTO customer_profiles (phone, language)
+                VALUES (%s, 'english')
+                ON CONFLICT (phone) DO UPDATE SET language='english', updated_at=CURRENT_TIMESTAMP
+            """, (phone,))
+            conn.commit()
+            release_db(conn)
+            send_message(phone, "Language saved: English. Reply 0 to return to My Account.")
+            return jsonify({"status": "ok"})
+
+        elif incoming == "2":
+            conn = get_db()
+            cur = conn.cursor()
+            cur.execute("""
+                INSERT INTO customer_profiles (phone, language)
+                VALUES (%s, 'shona')
+                ON CONFLICT (phone) DO UPDATE SET language='shona', updated_at=CURRENT_TIMESTAMP
+            """, (phone,))
+            conn.commit()
+            release_db(conn)
+            send_message(phone, "Mutauro wachengetwa: Shona. Pindura 0 kuti udzokere kuMy Account.")
+            return jsonify({"status": "ok"})
+
+        elif incoming == "3":
+            conn = get_db()
+            cur = conn.cursor()
+            cur.execute("""
+                INSERT INTO customer_profiles (phone, marketing_updates_enabled)
+                VALUES (%s, TRUE)
+                ON CONFLICT (phone) DO UPDATE SET
+                    marketing_updates_enabled = NOT COALESCE(customer_profiles.marketing_updates_enabled, TRUE),
+                    updated_at = CURRENT_TIMESTAMP
+                RETURNING marketing_updates_enabled
+            """, (phone,))
+            enabled = bool(cur.fetchone()[0])
+            conn.commit()
+            release_db(conn)
+            status = "ON" if enabled else "OFF"
+            send_message(phone, f"Optional training and promotional updates: {status}. Essential account and payment messages may still be sent.")
+            return jsonify({"status": "ok"})
+
+        elif incoming in ["0", "back", "menu"]:
+            set_state(phone, STATE_ACCOUNT)
+            send_message(phone, build_account_dashboard(phone))
+            return jsonify({"status": "ok"})
+
+        else:
+            send_message(phone, "Reply with 1, 2, 3 or 0.\n1. English\n2. Shona\n3. Toggle optional training/promotional updates\n0. Back")
+            return jsonify({"status": "ok"})
+
     elif state == STATE_ACCOUNT:
     
         if incoming == "1":
@@ -4393,13 +4449,22 @@ def webhook():
             return jsonify({"status":"ok"})
 
         elif incoming == "6":
-
-            send_message(
-                phone,
-                "⚙ Settings are coming soon.\n\n"
-                "You'll be able to manage notifications, language and preferences."
-            )
-
+            conn = get_db()
+            cur = conn.cursor()
+            cur.execute("""
+                SELECT COALESCE(language, 'english'), COALESCE(marketing_updates_enabled, TRUE)
+                FROM customer_profiles WHERE phone=%s
+            """, (phone,))
+            row = cur.fetchone()
+            release_db(conn)
+            language = (row[0] if row else "english") or "english"
+            updates = bool(row[1]) if row else True
+            set_state(phone, STATE_ACCOUNT_SETTINGS)
+            msg = ("⚙ *ACCOUNT SETTINGS*\n\n"
+                   f"Language: {language.title()}\n"
+                   f"Optional training and promotional updates: {'ON' if updates else 'OFF'}\n\n"
+                   "1. English\n2. Shona\n3. Toggle optional updates (ON/OFF)\n0. Back to My Account")
+            send_message(phone, msg)
             return jsonify({"status":"ok"})
 
         elif incoming in ["back","menu","home"]:
