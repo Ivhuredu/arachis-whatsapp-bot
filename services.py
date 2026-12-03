@@ -136,6 +136,31 @@ def get_app_install_stats():
         "recent_installs": recent_installs
     }
 
+def get_payment_history(phone, limit=20):
+    """Return recorded Paynow transactions belonging to a student account."""
+    conn = get_db()
+    try:
+        c = conn.cursor()
+        c.execute("""
+            SELECT reference, package, amount, method, status, created_at, updated_at
+            FROM paynow_transactions
+            WHERE COALESCE(NULLIF(student_phone, ''), phone) = %s OR phone = %s
+            ORDER BY created_at DESC, id DESC
+            LIMIT %s
+        """, (phone, phone, limit))
+        rows = c.fetchall()
+        return [{
+            "reference": row[0] or "",
+            "package": row[1] or "",
+            "amount": float(row[2]) if row[2] is not None else 0.0,
+            "method": row[3] or "",
+            "status": row[4] or "unknown",
+            "created_at": row[5].isoformat() if row[5] else "",
+            "updated_at": row[6].isoformat() if row[6] else ""
+        } for row in rows]
+    finally:
+        release_db(conn)
+
 def get_user(phone):
     conn = get_db()
     c = conn.cursor()
