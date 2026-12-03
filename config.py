@@ -20,6 +20,7 @@ STATE_VIRTUAL_EMPLOYEE = "virtual_employee"
 STATE_MARKETPLACE = "marketplace_menu"
 STATE_TOOLS = "tools_menu"
 STATE_ACCOUNT = "account_menu"
+STATE_ACCOUNT_SETTINGS = "account_settings"
 STATE_OPEN_LESSONS = "open_lessons"
 STATE_PRODUCT_PHOTO = "awaiting_product_photo"
 
