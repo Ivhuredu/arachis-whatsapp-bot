@@ -4374,7 +4374,7 @@ def webhook():
 
             send_message(
                 phone,
-                "📜 Payment history will appear here in a future update."
+                build_payment_history(phone)
             )
 
             return jsonify({"status":"ok"})
@@ -11153,6 +11153,20 @@ def mobile_live_training_chat_delete(class_id, message_id):
         "message": "Message deleted."
     })
         
+@app.route("/api/mobile/payment-history", methods=["GET"])
+def mobile_payment_history():
+    phone_raw = str(request.args.get("phone", "")).strip()
+    if not phone_raw:
+        return jsonify({"success": False, "message": "WhatsApp phone number is required."}), 400
+    phone = normalize_phone(phone_raw)
+    if not get_user(phone):
+        return jsonify({"success": False, "message": "No account was found for this WhatsApp number."}), 404
+    return jsonify({
+        "success": True,
+        "transactions": get_payment_history(phone, limit=50),
+        "record_scope": "paynow"
+    })
+
 @app.route("/api/mobile/login", methods=["POST"])
 def mobile_login():
     try:
