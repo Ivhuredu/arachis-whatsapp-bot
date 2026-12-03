@@ -11156,11 +11156,19 @@ def mobile_live_training_chat_delete(class_id, message_id):
 @app.route("/api/mobile/payment-history", methods=["GET"])
 def mobile_payment_history():
     phone_raw = str(request.args.get("phone", "")).strip()
+    device_id = str(request.args.get("device_id", "")).strip()
     if not phone_raw:
         return jsonify({"success": False, "message": "WhatsApp phone number is required."}), 400
     phone = normalize_phone(phone_raw)
-    if not get_user(phone):
+    conn = get_db()
+    c = conn.cursor()
+    c.execute("SELECT device_id FROM users WHERE phone=%s", (phone,))
+    row = c.fetchone()
+    release_db(conn)
+    if not row:
         return jsonify({"success": False, "message": "No account was found for this WhatsApp number."}), 404
+    if not is_admin_phone(phone) and (not device_id or not row[0] or row[0] != device_id):
+        return jsonify({"success": False, "message": "This device is not authorised for this account."}), 403
     return jsonify({
         "success": True,
         "transactions": get_payment_history(phone, limit=50),
