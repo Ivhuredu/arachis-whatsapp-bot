@@ -538,6 +538,37 @@ def build_subscription_details(phone):
     )
 
 
+def build_payment_history(phone):
+    """Format recorded Paynow transactions for WhatsApp."""
+    transactions = get_payment_history(phone, limit=10)
+    if not transactions:
+        return (
+            "📜 *PAYMENT HISTORY*\n\n"
+            "No Paynow transactions are recorded for this WhatsApp number yet.\n\n"
+            "Payments made manually or outside the app may not appear here.\n\n"
+            "↩ Type *BACK* to return to My Account."
+        )
+    lines = ["📜 *PAYMENT HISTORY*", "", "Your latest recorded Paynow transactions:", ""]
+    for item in transactions:
+        package = item["package"].replace("_", " ").title() or "Training"
+        status = item["status"].replace("_", " ").title()
+        method = item["method"].replace("_", " ").title() or "Paynow"
+        date_text = item["created_at"].replace("T", " ")[:16] or "Date unavailable"
+        lines.extend([
+            f"💳 *${item['amount']:.2f} — {package}*",
+            f"📌 Status: *{status}*",
+            f"🏦 Method: {method}",
+            f"📅 Date: {date_text}",
+            f"🔖 Ref: {item['reference']}",
+            ""
+        ])
+    lines.extend([
+        "ℹ️ This list contains Paynow transactions recorded by the platform. Manual or external payments may not appear.",
+        "",
+        "↩ Type *BACK* to return to My Account."
+    ])
+    return "\n".join(lines)
+
 def build_payment_menu():
 
     return (
