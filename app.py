@@ -427,9 +427,7 @@ def send_pdf(phone, pdf_url, caption):
 
 def send_voice(phone, audio_url):
 
-    if whatsapp_media_disabled_for(phone):
-        return
-
+    # Lesson audio is available to students through the WhatsApp lesson catalogue.
     url = f"https://graph.facebook.com/v18.0/{PHONE_NUMBER_ID}/messages"
 
     headers = {
@@ -498,9 +496,7 @@ import time
 
 def send_audio_series(phone, module):
 
-    if whatsapp_media_disabled_for(phone):
-        return
-
+    # Lesson audio is available to students through the WhatsApp lesson catalogue.
     base_url = "https://arachis-whatsapp-bot-2.onrender.com/static/audio"
 
     found = False
@@ -526,11 +522,27 @@ def send_audio_series(phone, module):
         else:
             break
 
-    # fallback (if no parts exist)
+    # Fallback to a single audio file when numbered parts are not present.
     if not found:
         clean_url = f"{base_url}/{module}.ogg"
-        versioned_url = clean_url + f"?v={int(time.time())}"
-        send_voice(phone, versioned_url)
+        try:
+            audio_check = requests.get(clean_url, timeout=15)
+            if audio_check.status_code == 200:
+                versioned_url = clean_url + f"?v={int(time.time())}"
+                send_voice(phone, versioned_url)
+            else:
+                send_message(
+                    phone,
+                    "ℹ️ Audio for this lesson is not uploaded yet. "
+                    "You can still use the PDF notes sent below."
+                )
+        except Exception as e:
+            print("AUDIO CHECK ERROR:", module, type(e).__name__, str(e)[:300])
+            send_message(
+                phone,
+                "ℹ️ Audio could not be loaded right now. "
+                "You can still use the PDF notes sent below."
+            )
 
 
 def paynow_hash(values_in_order, integration_key):
@@ -2441,12 +2453,10 @@ def open_lesson_direct(phone, module):
 
     send_message(
         phone,
-        f"{label}\n\n📱 This lesson is now read inside the Arachis App.\n\nType *MENU* then choose *10 - Download App*.\n\n🤖 AI support is still available here."
+        f"{label}\n\n📚 Your lesson materials are being delivered here in WhatsApp."
     )
 
-    if not whatsapp_media_disabled_for(phone):
-        send_message(phone, "🎧 Lesson audio (listen in order) 👇")
-
+    send_message(phone, "🎧 *Lesson audio* (listen in order) 👇")
     send_audio_series(phone, module)
 
     send_pdf(
@@ -2471,6 +2481,91 @@ def open_lesson_direct(phone, module):
     conn.commit()
     release_db(conn)
     
+def get_whatsapp_lesson_groups(phone):
+    """Return only lessons that are unlocked and backed by an uploaded PDF."""
+    allowed = set(get_allowed_modules_for_user(phone))
+    available = load_lessons()
+
+    course_definitions = [
+        ("detergents", "Detergent Manufacturing", DETERGENT_MODULES),
+        ("drinks", "Drinks Manufacturing", BEVERAGE_MODULES),
+        ("spices", "Spices & Seasonings", SPICE_MODULES),
+        ("advanced", "Advanced Manufacturing", ADVANCED_MODULES),
+    ]
+
+    groups = []
+    known_modules = set()
+
+    for key, title, course_modules in course_definitions:
+        lesson_modules = list(dict.fromkeys(
+            module for module in course_modules
+            if module in allowed and module in available
+        ))
+        known_modules.update(course_modules)
+        if lesson_modules:
+            groups.append((key, title, lesson_modules))
+
+    other_modules = [
+        module for module in allowed
+        if module not in known_modules and module in available
+    ]
+    if other_modules:
+        groups.append(("other", "Other Unlocked Lessons", sorted(other_modules)))
+
+    return groups
+
+
+def build_whatsapp_lesson_categories(phone):
+    groups = get_whatsapp_lesson_groups(phone)
+    user = get_user(phone) or {}
+    package = (user.get("package") or "Guest").title()
+    unlocked_count = sum(len(group[2]) for group in groups)
+
+    if not groups:
+        return (
+            "📚 *MY WHATSAPP LESSONS*\n\n"
+            f"Package: *{package}*\n"
+            "Unlocked lessons with uploaded PDFs: *0*\n\n"
+            "There are no unlocked lesson PDFs available for this account yet.\n"
+            "Type *MENU* to return, then choose the upgrade option."
+        )
+
+    text = (
+        "📚 *MY WHATSAPP LESSONS*\n\n"
+        f"📦 Package: *{package}*\n"
+        f"📖 Unlocked lessons available here: *{unlocked_count}*\n\n"
+        "Choose a course:\n\n"
+    )
+    for index, (_, title, lesson_modules) in enumerate(groups, start=1):
+        text += f"{index}️⃣ {title} ({len(lesson_modules)} lessons)\n"
+    text += "\nReply with the course number.\nType *MENU* to return."
+    return text
+
+
+def build_whatsapp_lesson_list(phone, category_key):
+    groups = get_whatsapp_lesson_groups(phone)
+    selected = next(
+        (group for group in groups if group[0] == category_key),
+        None
+    )
+
+    if not selected:
+        return None
+
+    _, title, lesson_modules = selected
+    available = load_lessons()
+
+    text = f"📖 *{title.upper()}*\n\n"
+    for index, module in enumerate(lesson_modules, start=1):
+        label = available[module][1]
+        text += f"{index}️⃣ {label.replace('📘 ', '')}\n"
+    text += (
+        "\nReply with a lesson number to receive its audio and PDF.\n"
+        "Type *MENU* to return to the main menu."
+    )
+    return text
+
+
 def find_direct_lesson_match(incoming):
     lesson_aliases = {
         # Detergents
@@ -3732,13 +3827,8 @@ def webhook():
 
         if incoming == "1":
 
-            set_state(phone, STATE_STUDENT_DASHBOARD)
-
-            send_message(
-                phone,
-                build_student_dashboard(phone)
-            )
-
+            set_state(phone, "whatsapp_lessons_category")
+            send_message(phone, build_whatsapp_lesson_categories(phone))
             return jsonify({"status":"ok"})
 
         elif incoming == "2":
@@ -4419,12 +4509,8 @@ def webhook():
 
         if incoming == "1":
 
-            send_message(
-                phone,
-                "📱 Please open the *ProSkill Practical Training App*.\n\n"
-                "Tap *My Lessons* to continue learning."
-            )
-
+            set_state(phone, "whatsapp_lessons_category")
+            send_message(phone, build_whatsapp_lesson_categories(phone))
             return jsonify({"status":"ok"})
 
 
@@ -4474,6 +4560,81 @@ def webhook():
             )
 
             return jsonify({"status":"ok"})
+
+    # ==========================================
+    # WHATSAPP LESSON CATALOGUE
+    # ==========================================
+
+    elif state == "whatsapp_lessons_category":
+
+        groups = get_whatsapp_lesson_groups(phone)
+
+        if not groups:
+            send_message(phone, build_whatsapp_lesson_categories(phone))
+            return jsonify({"status": "ok"})
+
+        if not incoming.isdigit():
+            send_message(phone, "Reply with a course number, or type MENU to return.")
+            return jsonify({"status": "ok"})
+
+        index = int(incoming) - 1
+        if index < 0 or index >= len(groups):
+            send_message(phone, "Invalid course number. Please choose from the list.")
+            return jsonify({"status": "ok"})
+
+        category_key = groups[index][0]
+        set_state(phone, f"whatsapp_lesson_list_{category_key}")
+        send_message(phone, build_whatsapp_lesson_list(phone, category_key))
+        return jsonify({"status": "ok"})
+
+    elif isinstance(state, str) and state.startswith("whatsapp_lesson_list_"):
+
+        category_key = state.replace("whatsapp_lesson_list_", "", 1)
+        lesson_menu = build_whatsapp_lesson_list(phone, category_key)
+
+        if not lesson_menu:
+            set_state(phone, "whatsapp_lessons_category")
+            send_message(phone, build_whatsapp_lesson_categories(phone))
+            return jsonify({"status": "ok"})
+
+        if incoming.strip().upper() in ["NEXT", "LESSONS"]:
+            send_message(phone, lesson_menu)
+            return jsonify({"status": "ok"})
+
+        if not incoming.isdigit():
+            send_message(
+                phone,
+                "Reply with a lesson number to receive its audio and PDF. "
+                "Type NEXT to see the lesson list again, or MENU to return."
+            )
+            return jsonify({"status": "ok"})
+
+        groups = get_whatsapp_lesson_groups(phone)
+        selected_group = next(
+            (group for group in groups if group[0] == category_key),
+            None
+        )
+
+        if not selected_group:
+            set_state(phone, "whatsapp_lessons_category")
+            send_message(phone, build_whatsapp_lesson_categories(phone))
+            return jsonify({"status": "ok"})
+
+        lesson_modules = selected_group[2]
+        index = int(incoming) - 1
+
+        if index < 0 or index >= len(lesson_modules):
+            send_message(phone, "Invalid lesson number. Please choose from the list.")
+            return jsonify({"status": "ok"})
+
+        module = lesson_modules[index]
+
+        if module not in get_allowed_modules_for_user(phone):
+            send_message(phone, "🔒 This lesson is not included in your current package.")
+            return jsonify({"status": "ok"})
+
+        open_lesson_direct(phone, module)
+        return jsonify({"status": "ok"})
 
     # ==========================================
     # VIRTUAL EMPLOYEE
