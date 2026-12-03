@@ -569,6 +569,30 @@ def build_payment_history(phone):
     ])
     return "\n".join(lines)
 
+def build_certificates_message(phone):
+    """Show certificates formally issued to the student."""
+    certificates = get_student_certificates(phone, limit=10)
+    if not certificates:
+        return (
+            "🏆 *MY CERTIFICATES*\n\n"
+            "There are no certificates issued to this WhatsApp number yet.\n\n"
+            "Certificates are added after an authorised trainer or administrator verifies eligibility and issues them. Registration or payment alone does not create a certificate.\n\n"
+            "↩ Type *BACK* to return to My Account."
+        )
+    lines = ["🏆 *MY CERTIFICATES*", "", "Your issued certificates:", ""]
+    for item in certificates:
+        lines.extend([
+            f"🎓 *{item['course_name']}*",
+            f"👤 {item['student_name']}",
+            f"🔖 Certificate No: {item['certificate_number']}",
+            f"📅 Issued: {item['issued_on'] or 'Date not recorded'}",
+            f"📄 Download: {item['certificate_url']}",
+            ""
+        ])
+    lines.extend(["Only certificates marked as issued are shown.", "", "↩ Type *BACK* to return to My Account."])
+    return "\n".join(lines)
+
+
 def build_payment_menu():
 
     return (
