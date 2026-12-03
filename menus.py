@@ -263,14 +263,14 @@ def build_open_lessons_menu(phone):
 
         "📱 *OPEN MY LESSONS*\n\n"
 
-        "Your training is now delivered through the "
-        "*Arachis Business App.*\n\n"
+        "You can now study your unlocked lessons directly in WhatsApp "
+        "or use the Android app.\n\n"
 
         f"📦 Package: *{package}*\n\n"
 
         "Choose an option:\n\n"
 
-        "1️⃣ Open the App\n"
+        "1️⃣ Browse Lessons on WhatsApp\n"
         "2️⃣ Download Latest App\n"
         "3️⃣ I Can't Access My Lessons\n"
         "4️⃣ Ask AI Trainer\n\n"
