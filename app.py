@@ -2501,18 +2501,25 @@ def get_whatsapp_lesson_groups(phone):
 
 def build_whatsapp_lesson_categories(phone):
     groups = get_whatsapp_lesson_groups(phone)
+    user = get_user(phone) or {}
+    package = (user.get("package") or "Guest").title()
+    unlocked_count = sum(len(group[2]) for group in groups)
 
     if not groups:
-        user = get_user(phone) or {}
-        package = (user.get("package") or "Guest").title()
         return (
             "📚 *MY WHATSAPP LESSONS*\n\n"
-            f"Package: *{package}*\n\n"
+            f"Package: *{package}*\n"
+            "Unlocked lessons with uploaded PDFs: *0*\n\n"
             "There are no unlocked lesson PDFs available for this account yet.\n"
             "Type *UPGRADE* to view training packages, or *MENU* to return."
         )
 
-    text = "📚 *MY WHATSAPP LESSONS*\n\nChoose a course:\n\n"
+    text = (
+        "📚 *MY WHATSAPP LESSONS*\n\n"
+        f"📦 Package: *{package}*\n"
+        f"📖 Unlocked lessons available here: *{unlocked_count}*\n\n"
+        "Choose a course:\n\n"
+    )
     for index, (_, title, lesson_modules) in enumerate(groups, start=1):
         text += f"{index}️⃣ {title} ({len(lesson_modules)} lessons)\n"
     text += "\nReply with the course number.\nType *MENU* to return."
@@ -3804,13 +3811,8 @@ def webhook():
 
         if incoming == "1":
 
-            set_state(phone, STATE_STUDENT_DASHBOARD)
-
-            send_message(
-                phone,
-                build_student_dashboard(phone)
-            )
-
+            set_state(phone, "whatsapp_lessons_category")
+            send_message(phone, build_whatsapp_lesson_categories(phone))
             return jsonify({"status":"ok"})
 
         elif incoming == "2":
