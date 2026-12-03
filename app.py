@@ -3905,9 +3905,7 @@ def webhook():
 
             send_message(
                 phone,
-                "🏆 *MY CERTIFICATES*\n\n"
-                "Certificates will be available after completing eligible courses.\n\n"
-                "In a future update, you'll be able to download them directly from the ProSkill Practical Training App."
+                build_certificates_message(phone)
             )
 
             return jsonify({"status":"ok"})
@@ -11153,6 +11151,73 @@ def mobile_live_training_chat_delete(class_id, message_id):
         "message": "Message deleted."
     })
         
+@app.route("/api/mobile/certificates", methods=["GET"])
+def mobile_student_certificates():
+    phone_raw = str(request.args.get("phone", "")).strip()
+    device_id = str(request.args.get("device_id", "")).strip()
+    if not phone_raw:
+        return jsonify({"success": False, "message": "WhatsApp phone number is required."}), 400
+    phone = normalize_phone(phone_raw)
+    conn = get_db()
+    c = conn.cursor()
+    c.execute("SELECT device_id FROM users WHERE phone=%s", (phone,))
+    row = c.fetchone()
+    release_db(conn)
+    if not row:
+        return jsonify({"success": False, "message": "No account was found for this WhatsApp number."}), 404
+    if not is_admin_phone(phone) and (not device_id or not row[0] or row[0] != device_id):
+        return jsonify({"success": False, "message": "This device is not authorised for this account."}), 403
+    return jsonify({"success": True, "certificates": get_student_certificates(phone, limit=50)})
+
+
+@app.route("/admin/certificates/issue", methods=["POST"])
+@requires_auth
+def admin_issue_certificate():
+    data = request.get_json(silent=True) or {}
+    certificate_number = str(data.get("certificate_number", "")).strip()
+    phone_raw = str(data.get("phone", "")).strip()
+    student_name = str(data.get("student_name", "")).strip()
+    course_name = str(data.get("course_name", "")).strip()
+    certificate_url = str(data.get("certificate_url", "")).strip()
+    issued_on = str(data.get("issued_on", "")).strip()
+
+    if not all([certificate_number, phone_raw, student_name, course_name, certificate_url]):
+        return jsonify({"success": False, "message": "certificate_number, phone, student_name, course_name and certificate_url are required."}), 400
+    if not certificate_url.startswith("https://"):
+        return jsonify({"success": False, "message": "certificate_url must be a secure HTTPS link."}), 400
+
+    phone = normalize_phone(phone_raw)
+    conn = get_db()
+    try:
+        c = conn.cursor()
+        c.execute("SELECT phone FROM users WHERE phone=%s", (phone,))
+        if not c.fetchone():
+            return jsonify({"success": False, "message": "Create or verify the student's WhatsApp account before issuing a certificate."}), 404
+
+        if issued_on:
+            c.execute("""
+                INSERT INTO student_certificates
+                    (certificate_number, phone, student_name, course_name, issued_on, certificate_url, status)
+                VALUES (%s, %s, %s, %s, %s::date, %s, 'issued')
+            """, (certificate_number, phone, student_name, course_name, issued_on, certificate_url))
+        else:
+            c.execute("""
+                INSERT INTO student_certificates
+                    (certificate_number, phone, student_name, course_name, certificate_url, status)
+                VALUES (%s, %s, %s, %s, %s, 'issued')
+            """, (certificate_number, phone, student_name, course_name, certificate_url))
+        conn.commit()
+        return jsonify({"success": True, "message": "Certificate issued and linked to the student's account.", "certificate_number": certificate_number})
+    except Exception as e:
+        conn.rollback()
+        if "unique" in str(e).lower():
+            return jsonify({"success": False, "message": "That certificate number has already been used."}), 409
+        print("CERTIFICATE ISSUE ERROR:", type(e).__name__, str(e)[:300])
+        return jsonify({"success": False, "message": "Could not issue certificate. Check the details and try again."}), 500
+    finally:
+        release_db(conn)
+
+
 @app.route("/api/mobile/payment-history", methods=["GET"])
 def mobile_payment_history():
     phone_raw = str(request.args.get("phone", "")).strip()
