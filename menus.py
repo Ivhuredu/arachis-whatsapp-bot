@@ -500,6 +500,44 @@ def build_account_dashboard(phone):
 
     return text
 
+def build_subscription_details(phone):
+    """Show the student's current package and the access data stored for the account."""
+    user = get_user(phone)
+
+    if not user:
+        return (
+            "📦 *MY SUBSCRIPTION*\n\n"
+            "We could not find an account linked to this WhatsApp number.\n"
+            "Please contact support so we can check your registration.\n\n"
+            "↩ Type *BACK* to return."
+        )
+
+    package = (user.get("package") or "Guest").replace("_", " ").title()
+    is_paid = bool(user.get("is_paid"))
+    payment_status = (user.get("payment_status") or "none").replace("_", " ").title()
+
+    if is_paid:
+        subscription_status = "Active"
+    elif payment_status.lower() in ("pending", "processing", "sent"):
+        subscription_status = "Payment Pending"
+    else:
+        subscription_status = "Not Active"
+
+    lessons = len(get_unlocked_modules(phone))
+
+    return (
+        "📦 *MY SUBSCRIPTION*\n\n"
+        f"🎓 Package: *{package}*\n"
+        f"📌 Access status: *{subscription_status}*\n"
+        f"💳 Payment status: *{payment_status}*\n"
+        f"📚 Unlocked lessons: *{lessons}*\n\n"
+        "ℹ️ Your account currently does not store a subscription expiry date, "
+        "so no expiry date can be displayed here.\n\n"
+        "To access more training, choose *Upgrade My Plan* from My Account.\n\n"
+        "↩ Type *BACK* to return."
+    )
+
+
 def build_payment_menu():
 
     return (
