@@ -4348,7 +4348,7 @@ def webhook():
 
             send_message(
                 phone,
-                f"🎓 Your current package is *{get_user(phone)['package'].title()}*."
+                build_subscription_details(phone)
             )
 
             return jsonify({"status":"ok"})
