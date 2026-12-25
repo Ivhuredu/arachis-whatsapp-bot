@@ -10062,35 +10062,6 @@ def admin_revoke(phone):
 
     return redirect(url_for("admin_dashboard"))
 
-@app.route("/admin/reset-device/<phone>")
-@requires_auth
-def admin_reset_device(phone):
-    phone = normalize_phone(phone)
-
-    conn = get_db()
-    c = conn.cursor()
-
-    c.execute("""
-        UPDATE users
-        SET device_id=NULL,
-            device_model=NULL,
-            device_locked_at=NULL
-        WHERE phone=%s
-    """, (phone,))
-
-    conn.commit()
-    release_db(conn)
-
-    log_activity(phone, "device_lock_reset", "admin")
-
-    send_message(
-        phone,
-        "✅ Your Arachis app device access has been reset.\n\n"
-        "You can now login again using your approved WhatsApp number on your new phone."
-    )
-
-    return redirect(url_for("admin_dashboard"))
-    
 @app.route("/admin/approve-offline/<phone>")
 def approve_offline(phone):
 
@@ -11216,6 +11187,63 @@ def mobile_live_training_chat_delete(class_id, message_id):
         "message": "Message deleted."
     })
         
+
+@app.route("/api/mobile/learning/recent", methods=["GET"])
+def mobile_learning_recent():
+    """Return recent lesson opens for the currently registered device/account.
+
+    This is activity history, not a completion/progress percentage. The app
+    records lesson opens only, so the response deliberately makes no claim
+    that a lesson was completed.
+    """
+    phone_raw = str(request.args.get("phone", "")).strip()
+    device_id = str(request.args.get("device_id", "")).strip()
+    if not phone_raw or not device_id:
+        return jsonify({"success": False, "message": "WhatsApp phone and device ID are required."}), 400
+
+    phone = normalize_phone(phone_raw)
+    conn = None
+    try:
+        conn = get_db()
+        c = conn.cursor()
+        c.execute("SELECT device_id FROM users WHERE phone=%s", (phone,))
+        user = c.fetchone()
+        if not user:
+            return jsonify({"success": False, "message": "Account not found."}), 404
+        if not user[0] or user[0] != device_id:
+            return jsonify({"success": False, "message": "This device is not authorised for this account."}), 403
+
+        c.execute("""
+            SELECT lesson_id, COALESCE(NULLIF(lesson_name, ''), lesson_id),
+                   COALESCE(category, ''), opened_at
+            FROM (
+                SELECT DISTINCT ON (lesson_id)
+                    lesson_id, lesson_name, category, opened_at
+                FROM lesson_open_events
+                WHERE phone=%s
+                ORDER BY lesson_id, opened_at DESC
+            ) recent
+            ORDER BY opened_at DESC
+            LIMIT 10
+        """, (phone,))
+        rows = c.fetchall()
+        recent = [{
+            "lesson_id": row[0],
+            "lesson_name": row[1],
+            "category": row[2],
+            "opened_at": row[3].isoformat() if row[3] else ""
+        } for row in rows]
+        return jsonify({"success": True, "recent_lessons": recent, "record_scope": "lesson_opens"})
+    except Exception as e:
+        if conn:
+            conn.rollback()
+        print("MOBILE LEARNING RECENT ERROR:", type(e).__name__, str(e)[:250])
+        return jsonify({"success": False, "message": "Could not load recent learning activity."}), 500
+    finally:
+        if conn:
+            release_db(conn)
+
+
 @app.route("/api/mobile/certificates", methods=["GET"])
 def mobile_student_certificates():
     phone_raw = str(request.args.get("phone", "")).strip()
@@ -11859,6 +11887,410 @@ def mobile_account_settings():
 @app.route("/")
 def home():
     return "Arachis WhatsApp Bot Running"
+
+"""ProSkill v3.30 Phase 1 backend patch.
+
+Paste/import this patch into the deployed Flask app after `app`, `get_db`,
+`release_db`, `requires_auth`, `normalize_phone`, `log_activity`, and `send_message`
+are defined. Run migrations/20261216_v330_ecosystem_foundation.sql once first.
+The source backend supplied for this project already uses PostgreSQL and Flask.
+"""
+import html as _html
+import hmac as _hmac
+import time as _time
+import json as _json
+from urllib.parse import quote as _urlquote
+
+
+def _v330_authorized_mobile_device(phone, device_id):
+    if is_admin_phone(phone):
+        return True
+    conn = get_db()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT device_id FROM users WHERE phone=%s", (phone,))
+        row = cur.fetchone()
+        return bool(row and row[0] and device_id and row[0] == device_id)
+    finally:
+        release_db(conn)
+
+
+def _v330_profile_json(row):
+    if not row:
+        return None
+    return {
+        "business_name": row[0] or "", "business_category": row[1] or "",
+        "city": row[2] or "", "province": row[3] or "", "description": row[4] or "",
+        "products_manufactured": row[5] or "", "experience_level": row[6] or "",
+        "public_visible": bool(row[7])
+    }
+
+
+@app.route("/api/mobile/suppliers", methods=["GET"])
+def v330_mobile_suppliers():
+    search = str(request.args.get("search", "")).strip()[:100]
+    category = str(request.args.get("category", "")).strip()[:100]
+    city = str(request.args.get("city", "")).strip()[:100]
+    conn = None
+    try:
+        conn = get_db()
+        cur = conn.cursor()
+        sql = """
+            SELECT s.id, s.business_name, s.description, s.phone, s.whatsapp_phone,
+                   s.city, s.province, s.address, s.categories, s.delivery_available,
+                   s.minimum_order_notes, s.verified, COUNT(p.id) AS products_count,
+                   s.updated_at
+            FROM suppliers s
+            LEFT JOIN supplier_products p ON p.supplier_id=s.id AND p.status='active'
+            WHERE s.status='active' AND s.verified=TRUE
+        """
+        args = []
+        if search:
+            sql += " AND (s.business_name ILIKE %s OR s.description ILIKE %s OR s.city ILIKE %s OR s.province ILIKE %s OR s.categories::text ILIKE %s)"
+            term = f"%{search}%"
+            args.extend([term, term, term, term, term])
+        if category:
+            sql += " AND s.categories::text ILIKE %s"
+            args.append(f"%{category}%")
+        if city:
+            sql += " AND (s.city ILIKE %s OR s.province ILIKE %s)"
+            args.extend([f"%{city}%", f"%{city}%"])
+        sql += " GROUP BY s.id ORDER BY s.business_name ASC LIMIT 100"
+        cur.execute(sql, tuple(args))
+        rows = cur.fetchall()
+        release_db(conn)
+        result = []
+        for r in rows:
+            cats = r[8] or []
+            if isinstance(cats, str):
+                try: cats = _json.loads(cats)
+                except Exception: cats = []
+            result.append({
+                "id": r[0], "business_name": r[1] or "", "description": r[2] or "",
+                "phone": r[3] or "", "whatsapp_phone": r[4] or "", "city": r[5] or "",
+                "province": r[6] or "", "address": r[7] or "", "categories": cats,
+                "delivery_available": bool(r[9]), "minimum_order_notes": r[10] or "",
+                "verified": bool(r[11]), "products_count": int(r[12] or 0),
+                "updated_at": r[13].isoformat() if r[13] else ""
+            })
+        return jsonify({"success": True, "suppliers": result})
+    except Exception as exc:
+        try: release_db(conn)
+        except Exception: pass
+        print("V330 SUPPLIER LIST ERROR:", type(exc).__name__, str(exc)[:250])
+        return jsonify({"success": False, "message": "Supplier directory is temporarily unavailable.", "suppliers": []}), 500
+
+
+@app.route("/api/mobile/suppliers/<int:supplier_id>", methods=["GET"])
+def v330_mobile_supplier_detail(supplier_id):
+    conn = get_db()
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT id,business_name,description,phone,whatsapp_phone,city,province,address,
+                   categories,delivery_available,minimum_order_notes,verified,updated_at
+            FROM suppliers WHERE id=%s AND status='active' AND verified=TRUE
+        """, (supplier_id,))
+        r = cur.fetchone()
+        if not r:
+            return jsonify({"success": False, "message": "Supplier not found."}), 404
+        cur.execute("""SELECT id,product_name,category,description,price_amount,currency_code,
+                              price_unit,minimum_order_quantity,availability_status,price_updated_at
+                       FROM supplier_products WHERE supplier_id=%s AND status='active'
+                       ORDER BY category,product_name""", (supplier_id,))
+        products = [{"id": p[0], "product_name": p[1], "category": p[2], "description": p[3],
+                     "price_amount": float(p[4]) if p[4] is not None else None,
+                     "currency_code": p[5], "price_unit": p[6], "minimum_order_quantity": p[7],
+                     "availability_status": p[8], "price_updated_at": p[9].isoformat() if p[9] else ""}
+                    for p in cur.fetchall()]
+        cats = r[8] or []
+        if isinstance(cats, str):
+            try: cats = _json.loads(cats)
+            except Exception: cats = []
+        supplier = {"id": r[0], "business_name": r[1], "description": r[2], "phone": r[3],
+                    "whatsapp_phone": r[4], "city": r[5], "province": r[6], "address": r[7],
+                    "categories": cats, "delivery_available": bool(r[9]),
+                    "minimum_order_notes": r[10], "verified": bool(r[11]),
+                    "updated_at": r[12].isoformat() if r[12] else ""}
+        return jsonify({"success": True, "supplier": supplier, "products": products})
+    except Exception as exc:
+        print("V330 SUPPLIER DETAIL ERROR:", type(exc).__name__, str(exc)[:250])
+        return jsonify({"success": False, "message": "Could not load supplier details."}), 500
+    finally:
+        release_db(conn)
+
+
+@app.route("/api/mobile/business/profile", methods=["GET", "PUT", "DELETE"])
+def v330_mobile_business_profile():
+    data = request.get_json(silent=True) or {}
+    phone_raw = str(request.args.get("phone") or data.get("phone") or "").strip()
+    device_id = str(request.args.get("device_id") or data.get("device_id") or "").strip()
+    if not phone_raw or not device_id:
+        return jsonify({"success": False, "message": "Phone and device ID are required."}), 400
+    phone = normalize_phone(phone_raw)
+    if not _v330_authorized_mobile_device(phone, device_id):
+        return jsonify({"success": False, "message": "This device is not authorised for this account."}), 403
+    conn = get_db()
+    try:
+        cur = conn.cursor()
+        if request.method == "GET":
+            cur.execute("""SELECT business_name,business_category,city,province,description,
+                                  products_manufactured,experience_level,public_visible
+                           FROM business_profiles WHERE phone=%s""", (phone,))
+            row = cur.fetchone()
+            return jsonify({"success": True, "profile": _v330_profile_json(row)})
+        if request.method == "DELETE":
+            cur.execute("DELETE FROM business_profiles WHERE phone=%s", (phone,))
+            conn.commit()
+            return jsonify({"success": True, "message": "Business profile deleted."})
+
+        fields = {
+            "business_name": str(data.get("business_name", "")).strip(),
+            "business_category": str(data.get("business_category", "")).strip(),
+            "city": str(data.get("city", "")).strip(),
+            "province": str(data.get("province", "")).strip(),
+            "description": str(data.get("description", "")).strip(),
+            "products_manufactured": str(data.get("products_manufactured", "")).strip(),
+            "experience_level": str(data.get("experience_level", "")).strip(),
+        }
+        limits = {"business_name":180,"business_category":100,"city":100,"province":100,
+                  "description":1500,"products_manufactured":1000,"experience_level":80}
+        for key, value in fields.items():
+            if len(value) > limits[key]:
+                return jsonify({"success": False, "message": key.replace('_',' ').title()+" is too long."}), 400
+        if not fields["business_name"] or not fields["business_category"] or not fields["city"]:
+            return jsonify({"success": False, "message": "Business name, category and city are required."}), 400
+        public_visible = data.get("public_visible", False)
+        if not isinstance(public_visible, bool):
+            return jsonify({"success": False, "message": "public_visible must be true or false."}), 400
+        cur.execute("""INSERT INTO business_profiles
+            (phone,business_name,business_category,city,province,description,products_manufactured,experience_level,public_visible)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
+            ON CONFLICT (phone) DO UPDATE SET business_name=EXCLUDED.business_name,
+            business_category=EXCLUDED.business_category,city=EXCLUDED.city,province=EXCLUDED.province,
+            description=EXCLUDED.description,products_manufactured=EXCLUDED.products_manufactured,
+            experience_level=EXCLUDED.experience_level,public_visible=EXCLUDED.public_visible,
+            updated_at=CURRENT_TIMESTAMP
+            RETURNING business_name,business_category,city,province,description,products_manufactured,experience_level,public_visible""",
+            (phone, fields["business_name"], fields["business_category"], fields["city"], fields["province"],
+             fields["description"], fields["products_manufactured"], fields["experience_level"], public_visible))
+        profile = _v330_profile_json(cur.fetchone())
+        conn.commit()
+        return jsonify({"success": True, "profile": profile})
+    except Exception as exc:
+        conn.rollback()
+        print("V330 BUSINESS PROFILE ERROR:", type(exc).__name__, str(exc)[:250])
+        return jsonify({"success": False, "message": "Could not save business profile."}), 500
+    finally:
+        release_db(conn)
+
+
+@app.route("/api/mobile/business-profiles", methods=["GET"])
+def v330_public_business_profiles():
+    search = str(request.args.get("search", "")).strip()[:100]
+    conn = get_db()
+    try:
+        cur = conn.cursor()
+        if search:
+            term = f"%{search}%"
+            cur.execute("""SELECT business_name,business_category,city,province,description,products_manufactured,experience_level
+                           FROM business_profiles WHERE public_visible=TRUE AND
+                           (business_name ILIKE %s OR business_category ILIKE %s OR city ILIKE %s OR province ILIKE %s OR products_manufactured ILIKE %s)
+                           ORDER BY business_name LIMIT 100""", (term,term,term,term,term))
+        else:
+            cur.execute("""SELECT business_name,business_category,city,province,description,products_manufactured,experience_level
+                           FROM business_profiles WHERE public_visible=TRUE ORDER BY business_name LIMIT 100""")
+        rows = cur.fetchall()
+        return jsonify({"success": True, "profiles": [{"business_name":r[0],"business_category":r[1],"city":r[2],"province":r[3],"description":r[4],"products_manufactured":r[5],"experience_level":r[6]} for r in rows]})
+    except Exception as exc:
+        print("V330 PUBLIC BUSINESS DIRECTORY ERROR:", type(exc).__name__, str(exc)[:200])
+        return jsonify({"success": False, "message": "Business directory is temporarily unavailable.", "profiles": []}), 500
+    finally:
+        release_db(conn)
+
+
+@app.route("/admin/devices", methods=["GET"])
+@requires_auth
+def v330_admin_devices():
+    conn = get_db()
+    try:
+        cur = conn.cursor()
+        cur.execute("""SELECT ai.phone, ai.device_model, ai.app_version, ai.first_opened_at,
+                              ai.last_opened_at, ai.open_count, ai.device_id, u.device_id
+                       FROM app_installs ai LEFT JOIN users u ON u.phone=ai.phone
+                       ORDER BY ai.last_opened_at DESC NULLS LAST LIMIT 500""")
+        rows = cur.fetchall()
+    finally:
+        release_db(conn)
+    body = ["<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'><title>ProSkill Device Management</title>",
+            "<style>body{font:15px Arial;margin:20px;background:#f5f7fa;color:#172033}h1{color:#12304a}table{border-collapse:collapse;width:100%;background:white}th,td{padding:10px;border:1px solid #ddd;text-align:left}th{background:#e8eef3}form{margin:0}.btn{background:#9b2c2c;color:white;border:0;padding:8px 12px;border-radius:5px}</style></head><body>",
+            "<h1>ProSkill Device Management</h1><p>Device history is retained. Resetting clears only the user's current device lock; it does not remove payments, course access or certificates.</p><table><thead><tr><th>Phone</th><th>Device model</th><th>App version</th><th>First registered</th><th>Last opened</th><th>Opens</th><th>Link status</th><th>Action</th></tr></thead><tbody>"]
+    for row in rows:
+        phone, model, version, first_seen, last_seen, opens, install_id, current_id = row
+        linked = bool(install_id and current_id and install_id == current_id)
+        safe_phone = _html.escape(str(phone or ""), quote=True)
+        body.append("<tr><td>"+safe_phone+"</td><td>"+_html.escape(str(model or "—"))+"</td><td>"+_html.escape(str(version or "—"))+"</td><td>"+_html.escape(str(first_seen or "—"))+"</td><td>"+_html.escape(str(last_seen or "—"))+"</td><td>"+str(int(opens or 0))+"</td><td>"+("Current linked device" if linked else "Historical / not current")+"</td><td>")
+        if phone:
+            body.append("<form method='post' action='/admin/reset-device/"+_urlquote(str(phone), safe='')+"'><input type='hidden' name='confirm_token' value='"+_v330_reset_token(str(phone))+"'><button class='btn' type='submit' onclick=\"return confirm('Reset this student device lock?')\">Reset device</button></form>")
+        body.append("</td></tr>")
+    body.append("</tbody></table></body></html>")
+    return "".join(body)
+
+
+def _v330_reset_token(phone):
+    expiry = int(_time.time()) + 600
+    payload = phone + "|" + str(expiry)
+    secret = (ADMIN_PASSWORD or "").encode("utf-8")
+    signature = _hmac.new(secret, payload.encode("utf-8"), "sha256").hexdigest()
+    return str(expiry) + "." + signature
+
+
+def _v330_valid_reset_token(phone, token):
+    try:
+        expiry_raw, signature = token.split(".", 1)
+        expiry = int(expiry_raw)
+        if expiry < int(_time.time()) or expiry > int(_time.time()) + 660:
+            return False
+        payload = phone + "|" + str(expiry)
+        expected = _hmac.new((ADMIN_PASSWORD or "").encode("utf-8"), payload.encode("utf-8"), "sha256").hexdigest()
+        return _hmac.compare_digest(signature, expected)
+    except Exception:
+        return False
+
+
+@app.route("/admin/reset-device/<path:phone>", methods=["GET", "POST"])
+@requires_auth
+def v330_admin_reset_device(phone):
+    phone = normalize_phone(_html.unescape(phone))
+    if request.method == "GET":
+        token = _v330_reset_token(phone)
+        return ("<!doctype html><html><body style='font:16px Arial;margin:40px'>"
+                "<h2>Confirm device reset</h2><p>Reset the current device lock for " + _html.escape(phone) + "?</p>"
+                "<form method='post'><input type='hidden' name='confirm_token' value='" + token + "'>"
+                "<button type='submit'>Confirm reset</button> <a href='/admin/devices'>Cancel</a></form></body></html>")
+    if not _v330_valid_reset_token(phone, str(request.form.get("confirm_token", ""))):
+        return "Invalid or expired confirmation. Return to Device Management and try again.", 400
+    conn = get_db()
+    try:
+        cur = conn.cursor()
+        cur.execute("UPDATE users SET device_id=NULL, device_model=NULL, device_locked_at=NULL WHERE phone=%s", (phone,))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        release_db(conn)
+    log_activity(phone, "device_lock_reset", "admin_v330")
+    try:
+        send_message(phone, "Your ProSkill app device access has been reset. You can now sign in on your new phone.")
+    except Exception as exc:
+        print("DEVICE RESET NOTIFICATION ERROR:", type(exc).__name__)
+    return redirect(url_for("v330_admin_devices"))
+
+
+# Admin supplier CRUD: only admins can create or change suppliers. New records start pending.
+@app.route("/admin/api/suppliers", methods=["POST"])
+@requires_auth
+def v330_admin_create_supplier():
+    data = request.get_json(silent=True) or {}
+    name = str(data.get("business_name", "")).strip()
+    if not name or len(name) > 180:
+        return jsonify({"success": False, "message": "A business name of 1–180 characters is required."}), 400
+    delivery = data.get("delivery_available", False)
+    if not isinstance(delivery, bool):
+        return jsonify({"success": False, "message": "delivery_available must be true or false."}), 400
+    cats = data.get("categories", [])
+    if not isinstance(cats, list) or len(cats) > 30 or not all(isinstance(x, str) and len(x) <= 100 for x in cats):
+        return jsonify({"success": False, "message": "categories must be a list of short text values."}), 400
+    conn = get_db()
+    try:
+        cur = conn.cursor()
+        cur.execute("""INSERT INTO suppliers (business_name,description,phone,whatsapp_phone,city,province,address,categories,delivery_available,minimum_order_notes,status,verified)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,'pending',FALSE) RETURNING id""",
+            (name, str(data.get("description", ""))[:2000], str(data.get("phone", ""))[:40], str(data.get("whatsapp_phone", ""))[:40],
+             str(data.get("city", ""))[:100], str(data.get("province", ""))[:100], str(data.get("address", ""))[:500],
+             _json.dumps(cats), delivery, str(data.get("minimum_order_notes", ""))[:500]))
+        supplier_id = cur.fetchone()[0]
+        conn.commit()
+        return jsonify({"success": True, "supplier_id": supplier_id, "status": "pending", "verified": False}), 201
+    except Exception as exc:
+        conn.rollback()
+        print("V330 CREATE SUPPLIER ERROR:", type(exc).__name__, str(exc)[:200])
+        return jsonify({"success": False, "message": "Could not create supplier."}), 500
+    finally:
+        release_db(conn)
+
+
+@app.route("/admin/api/suppliers/<int:supplier_id>/products", methods=["POST"])
+@requires_auth
+def v330_admin_create_supplier_product(supplier_id):
+    data = request.get_json(silent=True) or {}
+    name = str(data.get("product_name", "")).strip()
+    if not name or len(name) > 180:
+        return jsonify({"success": False, "message": "A product name of 1–180 characters is required."}), 400
+    amount = data.get("price_amount")
+    if amount in (None, ""):
+        amount = None
+    else:
+        try:
+            amount = float(amount)
+            if amount < 0 or amount > 100000000:
+                raise ValueError()
+        except (TypeError, ValueError):
+            return jsonify({"success": False, "message": "price_amount must be a non-negative number or null."}), 400
+    availability = str(data.get("availability_status", "available")).lower()
+    if availability not in ("available", "limited", "out_of_stock", "on_request"):
+        return jsonify({"success": False, "message": "Invalid availability_status."}), 400
+    conn = get_db()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT id FROM suppliers WHERE id=%s", (supplier_id,))
+        if not cur.fetchone():
+            return jsonify({"success": False, "message": "Supplier not found."}), 404
+        cur.execute("""INSERT INTO supplier_products
+            (supplier_id,product_name,category,description,price_amount,currency_code,price_unit,minimum_order_quantity,availability_status,price_updated_at,status)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,CASE WHEN %s::numeric IS NULL THEN NULL ELSE CURRENT_TIMESTAMP END,'active')
+            RETURNING id""",
+            (supplier_id, name, str(data.get("category", ""))[:100], str(data.get("description", ""))[:1500],
+             amount, str(data.get("currency_code", "USD"))[:8], str(data.get("price_unit", ""))[:60],
+             str(data.get("minimum_order_quantity", ""))[:100], availability, amount))
+        product_id = cur.fetchone()[0]
+        conn.commit()
+        return jsonify({"success": True, "product_id": product_id}), 201
+    except Exception as exc:
+        conn.rollback()
+        print("V330 CREATE SUPPLIER PRODUCT ERROR:", type(exc).__name__, str(exc)[:200])
+        return jsonify({"success": False, "message": "Could not create supplier product."}), 500
+    finally:
+        release_db(conn)
+
+
+@app.route("/admin/api/suppliers/<int:supplier_id>/status", methods=["POST"])
+@requires_auth
+def v330_admin_supplier_status(supplier_id):
+    data = request.get_json(silent=True) or {}
+    status = str(data.get("status", "")).lower()
+    if status not in ("pending", "active", "suspended", "rejected"):
+        return jsonify({"success": False, "message": "Invalid supplier status."}), 400
+    verified = data.get("verified", status == "active")
+    if not isinstance(verified, bool):
+        return jsonify({"success": False, "message": "verified must be true or false."}), 400
+    if status != "active": verified = False
+    conn = get_db()
+    try:
+        cur = conn.cursor()
+        cur.execute("UPDATE suppliers SET status=%s,verified=%s,updated_at=CURRENT_TIMESTAMP WHERE id=%s RETURNING id", (status, verified, supplier_id))
+        row = cur.fetchone()
+        conn.commit()
+        if not row: return jsonify({"success": False, "message": "Supplier not found."}), 404
+        return jsonify({"success": True, "supplier_id": supplier_id, "status": status, "verified": verified})
+    except Exception as exc:
+        conn.rollback()
+        print("V330 SUPPLIER STATUS ERROR:", type(exc).__name__)
+        return jsonify({"success": False, "message": "Could not update supplier status."}), 500
+    finally:
+        release_db(conn)
+
 
 try:
     init_db()
@@ -17547,7 +17979,6 @@ if __name__ == "__main__":
 
       
            
-
 
 
 
