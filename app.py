@@ -21,6 +21,7 @@ from config import *
 from ai import *
 from utils import safe_text
 from services import *
+from facebook_workshop_leads import handle_facebook_workshop_message
 
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD")
 
@@ -2938,6 +2939,17 @@ def webhook():
 
     except Exception:
         return "OK", 200
+
+    # Facebook Click-to-WhatsApp workshop enquiries are handled before
+    # ordinary conversation states so the correct advert/event is retained.
+    if handle_facebook_workshop_message(
+        phone=phone,
+        message=message,
+        incoming=incoming,
+        send_message=send_message,
+        admin_numbers=ADMIN_NUMBERS,
+    ):
+        return jsonify({"status": "ok"})
 
     create_user(phone)
     user = get_user(phone)
