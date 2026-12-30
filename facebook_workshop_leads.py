@@ -66,7 +66,7 @@ def _send_event_intro(phone, event, send_message):
     )
 
 
-def handle_facebook_workshop_message(phone, message, incoming, send_message, admin_numbers=None):
+def handle_facebook_workshop_message(phone, message, incoming, send_message, admin_numbers=None, media_uploader=None):
     """Return True when this message belongs to a mapped Facebook workshop lead."""
     referral = message.get("referral") or {}
     source_id = str(referral.get("source_id") or "").strip()
@@ -191,16 +191,37 @@ def handle_facebook_workshop_message(phone, message, incoming, send_message, adm
         return True
 
     if status == "awaiting_deposit":
+        proof_text = value[:2000]
+        proof_link = ""
+        media_type = message.get("type", "")
+        media = message.get(media_type, {}) if media_type in ("image", "document") else {}
+        media_id = media.get("id") if media else None
+        if media_id and media_uploader:
+            try:
+                uploaded = media_uploader(media_id, lead_id, media_type)
+                proof_text = uploaded.get("reference", "WhatsApp attachment uploaded")
+                proof_link = uploaded.get("admin_url", "")
+            except Exception as exc:
+                print("WORKSHOP PAYMENT PROOF UPLOAD ERROR:", str(exc))
+                send_message(phone, "I received your attachment but could not store it for admin review. Please resend the EcoCash confirmation SMS as text, or try the screenshot again.")
+                return True
+        elif media_id:
+            send_message(phone, "I received the attachment, but secure file storage is not available. Please send the EcoCash confirmation SMS as text.")
+            return True
+
         conn = get_db()
         try:
             c = conn.cursor()
-            c.execute("UPDATE facebook_workshop_leads SET payment_proof=%s,status='deposit_submitted',updated_at=CURRENT_TIMESTAMP WHERE id=%s", (value[:2000], lead_id))
+            c.execute("UPDATE facebook_workshop_leads SET payment_proof=%s,status='deposit_submitted',updated_at=CURRENT_TIMESTAMP WHERE id=%s", (proof_text, lead_id))
             conn.commit()
         finally:
             release_db(conn)
         admins = admin_numbers or ADMIN_NUMBERS
         for admin in admins:
-            send_message(admin, f"💳 *FACEBOOK WORKSHOP DEPOSIT SUBMITTED*\n\nBooking: {booking}\nName: {full_name}\nPhone: {phone}\nWorkshop: {event['title']}\nProof: {value[:1200]}\n\nTo approve after verification, reply: APPROVE {booking}")
+            proof_message = f"\\nProof reference: {proof_text}"
+            if proof_link:
+                proof_message += f"\\nOpen payment proof (link expires in 7 days): {proof_link}"
+            send_message(admin, f"💳 *FACEBOOK WORKSHOP DEPOSIT SUBMITTED*\\n\\nBooking: {booking}\\nName: {full_name}\\nPhone: {phone}\\nWorkshop: {event['title']}{proof_message}\\n\\nTo approve after verification, reply: APPROVE {booking}")
         send_message(phone, "Thank you. Your deposit proof has been sent to ProSkill for verification. We will confirm once it has been checked.")
         return True
 
