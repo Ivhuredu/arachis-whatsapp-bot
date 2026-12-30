@@ -200,3 +200,70 @@ def handle_facebook_workshop_message(phone, message, incoming, send_message, adm
         return True
 
     return False
+
+
+
+def process_workshop_followups(send_template, template_name, language="en", limit=100):
+    """Send due, approved-template reminders to interested leads."""
+    if not template_name:
+        raise ValueError("WORKSHOP_FOLLOWUP_TEMPLATE_NAME is not configured")
+    conn = get_db()
+    sent = 0
+    try:
+        c = conn.cursor()
+        c.execute("""
+            SELECT id,phone,COALESCE(full_name,'there'),event_id,reminder_stage
+            FROM facebook_workshop_leads
+            WHERE status IN ('awaiting_location','awaiting_confirmation')
+              AND reminder_stage < 2
+              AND (
+                (reminder_stage=0 AND created_at <= CURRENT_TIMESTAMP - INTERVAL '24 hours')
+                OR (reminder_stage=1 AND updated_at <= CURRENT_TIMESTAMP - INTERVAL '48 hours')
+              )
+            ORDER BY created_at ASC
+            LIMIT %s
+            FOR UPDATE SKIP LOCKED
+        """, (limit,))
+        rows = c.fetchall()
+        for lead_id,phone,name,event_id,stage in rows:
+            c.execute("SELECT title FROM training_events WHERE id=%s", (event_id,))
+            event = c.fetchone()
+            if not event:
+                c.execute("UPDATE facebook_workshop_leads SET reminder_stage=2,updated_at=CURRENT_TIMESTAMP WHERE id=%s", (lead_id,))
+                continue
+            ok = send_template(phone, template_name, language, [name, event[0]])
+            if ok:
+                c.execute("""
+                    UPDATE facebook_workshop_leads
+                    SET reminder_stage=reminder_stage+1,last_reminder_at=CURRENT_TIMESTAMP,
+                        updated_at=CURRENT_TIMESTAMP
+                    WHERE id=%s
+                """, (lead_id,))
+                sent += 1
+        conn.commit()
+        return {"selected": len(rows), "sent": sent}
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        release_db(conn)
+
+
+def facebook_lead_report(days=30):
+    conn = get_db()
+    try:
+        c = conn.cursor()
+        c.execute("""
+            SELECT a.facebook_ad_id,a.campaign_name,e.title,
+                   COUNT(l.id) AS leads,
+                   COUNT(l.id) FILTER (WHERE l.status='deposit_approved') AS approved
+            FROM facebook_workshop_ad_campaigns a
+            JOIN training_events e ON e.id=a.event_id
+            LEFT JOIN facebook_workshop_leads l ON l.facebook_ad_id=a.facebook_ad_id
+              AND l.created_at >= CURRENT_TIMESTAMP - (%s * INTERVAL '1 day')
+            GROUP BY a.facebook_ad_id,a.campaign_name,e.title
+            ORDER BY leads DESC,a.created_at DESC
+        """, (days,))
+        return c.fetchall()
+    finally:
+        release_db(conn)
