@@ -22,6 +22,7 @@ from ai import *
 from utils import safe_text
 from services import *
 from facebook_workshop_leads import handle_facebook_workshop_message, process_workshop_followups, facebook_lead_report
+from admin_training_event_wizard import handle_admin_training_event
 
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD")
 
@@ -3064,6 +3065,15 @@ def webhook():
     user = get_user(phone)
     if not user:
         return "OK", 200
+
+    # Admin event wizard is handled before normal conversation states.
+    if handle_admin_training_event(
+        phone=phone,
+        incoming=incoming,
+        admin_numbers=ADMIN_NUMBERS,
+        send_message=send_message,
+    ):
+        return jsonify({"status": "ok"})
 
     # Admin marketplace moderation commands must bypass conversation states.
     if incoming.startswith("approve product ") and phone in ADMIN_NUMBERS:
