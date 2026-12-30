@@ -61,23 +61,23 @@ def _send_next_prompt(phone, payload, send_message):
     key, prompt = ADMIN_EVENT_STEPS[step_index]
     send_message(
         phone,
-        f"🗓️ *CREATE TRAINING EVENT* ({step_index + 1}/{len(ADMIN_EVENT_STEPS)})\\n\\n"
-        f"{prompt}\\n\\nReply *CANCEL* to stop."
+        f"🗓️ *CREATE TRAINING EVENT* ({step_index + 1}/{len(ADMIN_EVENT_STEPS)})\n\n"
+        f"{prompt}\n\nReply *CANCEL* to stop."
     )
 
 
 def _event_summary(payload):
     return (
-        "📋 *PLEASE CONFIRM THIS TRAINING EVENT*\\n\\n"
-        f"🎓 Title: {payload['title']}\\n"
-        f"🏙 City: {payload['city']}\\n"
-        f"📍 Venue: {payload['venue']}\\n"
-        f"📅 Date: {payload['event_date']}\\n"
-        f"🕘 Time: {payload['start_time']}–{payload['end_time']}\\n"
-        f"💵 Fee: ${payload['fee']:.2f}\\n"
-        f"💳 Deposit: ${payload['deposit']:.2f}\\n"
-        f"🧪 Products: {payload['products']}\\n"
-        f"👥 Seats: {payload['seats']}\\n\\n"
+        "📋 *PLEASE CONFIRM THIS TRAINING EVENT*\n\n"
+        f"🎓 Title: {payload['title']}\n"
+        f"🏙 City: {payload['city']}\n"
+        f"📍 Venue: {payload['venue']}\n"
+        f"📅 Date: {payload['event_date']}\n"
+        f"🕘 Time: {payload['start_time']}–{payload['end_time']}\n"
+        f"💵 Fee: ${payload['fee']:.2f}\n"
+        f"💳 Deposit: ${payload['deposit']:.2f}\n"
+        f"🧪 Products: {payload['products']}\n"
+        f"👥 Seats: {payload['seats']}\n\n"
         "Reply *YES* to save this event, or *NO* to discard it."
     )
 
@@ -93,7 +93,7 @@ def handle_admin_training_event(phone, incoming, admin_numbers, send_message):
     if command == "ADD EVENT":
         payload = {"step": 0, "data": {}}
         _save_draft(phone, payload)
-        send_message(phone, "🗓️ *CREATE TRAINING EVENT*\\n\\nLet's enter the workshop details one by one.\\n\\n" + ADMIN_EVENT_STEPS[0][1] + "\\n\\nReply *CANCEL* to stop.")
+        send_message(phone, "🗓️ *CREATE TRAINING EVENT*\n\nLet's enter the workshop details one by one.\n\n" + ADMIN_EVENT_STEPS[0][1] + "\n\nReply *CANCEL* to stop.")
         return True
 
     if command in ("EVENTS", "LIST EVENTS"):
@@ -117,11 +117,11 @@ def handle_admin_training_event(phone, incoming, admin_numbers, send_message):
             for row in rows:
                 event_id, title, city, venue, event_date, start_time, fee, deposit, status, booked, seats = row
                 lines.append(
-                    f"\\n🆔 {event_id} — {title}\\n{city} | {venue}\\n"
-                    f"{event_date} at {start_time or '-'}\\nFee ${fee} | Deposit ${deposit}\\n"
+                    f"\n🆔 {event_id} — {title}\n{city} | {venue}\n"
+                    f"{event_date} at {start_time or '-'}\nFee ${fee} | Deposit ${deposit}\n"
                     f"Seats: {booked}/{seats} | {status}"
                 )
-            send_message(phone, "\\n".join(lines))
+            send_message(phone, "\n".join(lines))
         return True
 
     payload = _get_draft(phone)
@@ -163,7 +163,7 @@ def handle_admin_training_event(phone, incoming, admin_numbers, send_message):
         finally:
             release_db(conn)
         _delete_draft(phone)
-        send_message(phone, f"✅ *Training event saved successfully.*\\n\\nEvent ID: {event_id}\\nTitle: {data['title']}\\nCity: {data['city']}\\nRegistration status: OPEN\\n\\nYou can now map a Facebook advert with:\\nADMAP {event_id} FACEBOOK_AD_ID [Campaign name]")
+        send_message(phone, f"✅ *Training event saved successfully.*\n\nEvent ID: {event_id}\nTitle: {data['title']}\nCity: {data['city']}\nRegistration status: OPEN\n\nYou can now map a Facebook advert with:\nADMAP {event_id} FACEBOOK_AD_ID [Campaign name]")
         return True
 
     key, _ = ADMIN_EVENT_STEPS[payload["step"]]
@@ -201,7 +201,7 @@ def handle_admin_training_event(phone, incoming, admin_numbers, send_message):
                 raise ValueError("Seats must be at least 1.")
             value = seats
     except (ValueError, TypeError):
-        send_message(phone, "❌ That value is not valid. Please try again.\\n\\n" + ADMIN_EVENT_STEPS[payload["step"]][1])
+        send_message(phone, "❌ That value is not valid. Please try again.\n\n" + ADMIN_EVENT_STEPS[payload["step"]][1])
         return True
 
     payload["data"][key] = value
