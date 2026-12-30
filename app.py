@@ -3452,14 +3452,43 @@ def webhook():
             row = c.fetchone()
 
             if not row:
+                c.execute("""
+                    SELECT phone,event_id,full_name,booking_number
+                    FROM facebook_workshop_leads
+                    WHERE booking_number=%s AND status='deposit_submitted'
+                    LIMIT 1
+                """, (booking,))
+                fb_row = c.fetchone()
+                if fb_row:
+                    student_phone, fb_event_id, full_name, booking = fb_row
+                    c.execute("SELECT title,fee,deposit FROM training_events WHERE id=%s", (fb_event_id,))
+                    fb_event = c.fetchone()
+                    c.execute("""
+                        UPDATE facebook_workshop_leads
+                        SET status='deposit_approved',updated_at=CURRENT_TIMESTAMP
+                        WHERE booking_number=%s
+                    """, (booking,))
+                    conn.commit()
+                    release_db(conn)
+                    event_title = fb_event[0] if fb_event else "ProSkill workshop"
+                    fee = float(fb_event[1] or 0) if fb_event else 0
+                    deposit = float(fb_event[2] or 0) if fb_event else 0
+                    balance = max(0, fee - deposit)
+                    send_message(
+                        student_phone,
+                        f"🎉 *DEPOSIT APPROVED!*\\n\\n"
+                        f"Hello {full_name}, your deposit of ${deposit:g} for *{event_title}* has been approved.\\n\\n"
+                        f"🎟 Booking: {booking}\\n"
+                        f"💵 Balance due on training day: ${balance:g}\\n\\n"
+                        "Your booking is confirmed. We look forward to seeing you."
+                    )
+                    send_message(phone, f"✅ Facebook workshop deposit approved.\\nBooking: {booking}\\nStudent: {full_name}\\nWorkshop: {event_title}")
+                    return jsonify({"status": "ok"})
                 release_db(conn)
-
                 send_message(
                     phone,
-                    f"❌ Booking number not found.\n\n"
-                    f"Booking: {booking}"
+                    f"❌ Booking number not found or deposit is not awaiting approval.\\n\\nBooking: {booking}"
                 )
-
                 return jsonify({"status": "ok"})
 
 
