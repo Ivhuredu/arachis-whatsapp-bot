@@ -28,3 +28,8 @@ CREATE INDEX IF NOT EXISTS idx_facebook_workshop_leads_phone_status
     ON facebook_workshop_leads(phone, status, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_facebook_workshop_leads_event
     ON facebook_workshop_leads(event_id, created_at DESC);
+
+ALTER TABLE facebook_workshop_leads
+    ADD COLUMN IF NOT EXISTS reminder_stage INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE facebook_workshop_leads
+    ADD COLUMN IF NOT EXISTS last_reminder_at TIMESTAMP;
