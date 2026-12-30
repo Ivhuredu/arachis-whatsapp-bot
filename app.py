@@ -21,7 +21,7 @@ from config import *
 from ai import *
 from utils import safe_text
 from services import *
-from facebook_workshop_leads import handle_facebook_workshop_message
+from facebook_workshop_leads import handle_facebook_workshop_message, process_workshop_followups, facebook_lead_report
 
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD")
 
@@ -2849,6 +2849,79 @@ def route_employee(message):
 # WEBHOOK
 # =========================
 
+def send_workshop_followup_template(phone, template_name, language, parameters):
+    """Send an approved WhatsApp template with the two workshop reminder parameters."""
+    url = f"https://graph.facebook.com/v18.0/{PHONE_NUMBER_ID}/messages"
+    payload = {
+        "messaging_product": "whatsapp",
+        "to": phone.replace("+", ""),
+        "type": "template",
+        "template": {
+            "name": template_name,
+            "language": {"code": language},
+            "components": [{
+                "type": "body",
+                "parameters": [
+                    {"type": "text", "text": str(parameters[0])},
+                    {"type": "text", "text": str(parameters[1])}
+                ]
+            }]
+        }
+    }
+    try:
+        response = requests.post(
+            url,
+            headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}", "Content-Type": "application/json"},
+            json=payload,
+            timeout=20
+        )
+        print("WORKSHOP FOLLOWUP TEMPLATE:", response.status_code, response.text[:1000])
+        if response.status_code not in (200, 201):
+            return False
+        try:
+            data = response.json()
+            message_id = data.get("messages", [{}])[0].get("id")
+            if message_id:
+                conn = get_db()
+                try:
+                    c = conn.cursor()
+                    c.execute("""
+                        INSERT INTO template_messages (phone,template_name,whatsapp_message_id,status)
+                        VALUES (%s,%s,%s,'accepted')
+                        ON CONFLICT (whatsapp_message_id) DO UPDATE
+                        SET status='accepted',updated_at=CURRENT_TIMESTAMP
+                    """, (phone, template_name, message_id))
+                    conn.commit()
+                finally:
+                    release_db(conn)
+        except Exception as e:
+            print("WORKSHOP TEMPLATE LOG ERROR:", e)
+        return True
+    except Exception as e:
+        print("WORKSHOP TEMPLATE SEND ERROR:", e)
+        return False
+
+
+@app.route("/internal/workshop-followups", methods=["POST"])
+def internal_workshop_followups():
+    secret = os.getenv("WORKSHOP_FOLLOWUP_SECRET", "").strip()
+    supplied = request.headers.get("Authorization", "")
+    if not secret or supplied != f"Bearer {secret}":
+        return jsonify({"error": "unauthorized"}), 401
+    template_name = os.getenv("WORKSHOP_FOLLOWUP_TEMPLATE_NAME", "").strip()
+    language = os.getenv("WORKSHOP_FOLLOWUP_TEMPLATE_LANGUAGE", "en").strip()
+    try:
+        result = process_workshop_followups(
+            send_workshop_followup_template,
+            template_name,
+            language
+        )
+        return jsonify({"status": "ok", **result}), 200
+    except Exception as e:
+        print("WORKSHOP FOLLOWUP JOB ERROR:", e)
+        return jsonify({"status": "error", "message": "follow-up job failed"}), 500
+
+
 @app.route("/webhook", methods=["GET"])
 def verify():
     mode = request.args.get("hub.mode")
@@ -3263,6 +3336,21 @@ def webhook():
     # ==========================================
     # UNIFIED ADMIN APPROVAL COMMAND
     # ==========================================
+
+    if phone in ADMIN_NUMBERS and incoming.strip().upper() in ("ADREPORT", "AD LEADS", "FACEBOOK LEADS"):
+        try:
+            rows = facebook_lead_report(30)
+            if not rows:
+                send_message(phone, "No Facebook workshop leads found in the last 30 days.")
+            else:
+                lines = ["📊 *FACEBOOK WORKSHOP LEADS — LAST 30 DAYS*"]
+                for ad_id,campaign,event_title,leads,approved in rows:
+                    lines.append(f"\\n*{event_title}*\\nCampaign: {campaign or '-'}\\nAd ID: {ad_id}\\nLeads: {leads}\\nDeposits approved: {approved}")
+                send_message(phone, "\\n".join(lines))
+        except Exception as e:
+            print("FACEBOOK LEAD REPORT ERROR:", e)
+            send_message(phone, "Could not generate the Facebook lead report. Check that the database migration has been applied.")
+        return jsonify({"status": "ok"})
 
     # Facebook advert campaign administration
     if phone in ADMIN_NUMBERS and incoming.strip().upper().startswith("ADMAP "):
