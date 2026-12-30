@@ -2998,9 +2998,15 @@ def webhook():
             else:
                 incoming = ""
 
+        elif msg_type in ("image", "document", "audio", "video", "sticker"):
+            media = message.get(msg_type, {}) or {}
+            caption = (media.get("caption") or "").strip()
+            media_id = media.get("id") or ""
+            incoming = caption or (f"[{msg_type} attachment received; media id: {media_id}]" if media_id else f"[{msg_type} attachment received]")
+
         else:
             incoming = ""
-            
+
         text = incoming.lower().strip()
 
         if already_processed_message(message_id, phone, incoming):
