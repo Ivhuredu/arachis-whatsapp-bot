@@ -187,7 +187,7 @@ def handle_facebook_workshop_message(phone, message, incoming, send_message, adm
             conn.commit()
         finally:
             release_db(conn)
-        send_message(phone, f"🎟 *Your workshop booking reference:* {booking}\n\nPlease pay the deposit of *${event['deposit']:g}* using the EcoCash details supplied by ProSkill admin, then forward your EcoCash confirmation SMS here. Your place is reserved after admin verifies the payment.")
+        send_message(phone, f"🎟 *Your workshop booking reference:* {booking}\n\nPlease pay the deposit of *${event['deposit']:g}* to EcoCash *0773208904* (Beloved Nkomo), then forward your EcoCash confirmation SMS or payment screenshot here. Your place is confirmed after admin verifies the payment.")
         return True
 
     if status == "awaiting_deposit":
@@ -200,7 +200,7 @@ def handle_facebook_workshop_message(phone, message, incoming, send_message, adm
             release_db(conn)
         admins = admin_numbers or ADMIN_NUMBERS
         for admin in admins:
-            send_message(admin, f"💳 *FACEBOOK WORKSHOP DEPOSIT SUBMITTED*\n\nBooking: {booking}\nName: {full_name}\nPhone: {phone}\nWorkshop: {event['title']}\nProof: {value[:1200]}\n\nApproval integration is pending; verify the payment in the admin dashboard.")
+            send_message(admin, f"💳 *FACEBOOK WORKSHOP DEPOSIT SUBMITTED*\n\nBooking: {booking}\nName: {full_name}\nPhone: {phone}\nWorkshop: {event['title']}\nProof: {value[:1200]}\n\nTo approve after verification, reply: APPROVE {booking}")
         send_message(phone, "Thank you. Your deposit proof has been sent to ProSkill for verification. We will confirm once it has been checked.")
         return True
 
