@@ -29,6 +29,9 @@ def _save_draft(phone, payload):
             SET payload=EXCLUDED.payload, updated_at=CURRENT_TIMESTAMP
         """, (phone, json.dumps(payload)))
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         release_db(conn)
 
@@ -42,6 +45,9 @@ def _get_draft(phone):
         if not row:
             return None
         return row[0] if isinstance(row[0], dict) else json.loads(row[0])
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         release_db(conn)
 
@@ -52,6 +58,9 @@ def _delete_draft(phone):
         c = conn.cursor()
         c.execute("DELETE FROM admin_training_event_drafts WHERE phone=%s", (phone,))
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         release_db(conn)
 
@@ -160,6 +169,9 @@ def handle_admin_training_event(phone, incoming, admin_numbers, send_message):
             ))
             event_id = c.fetchone()[0]
             conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
         finally:
             release_db(conn)
         _delete_draft(phone)
