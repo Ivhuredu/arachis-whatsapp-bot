@@ -21,6 +21,7 @@ from config import *
 from ai import *
 from utils import safe_text
 from services import *
+from facebook_workshop_leads import handle_facebook_workshop_message, process_workshop_followups, facebook_lead_report
 
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD")
 
@@ -262,6 +263,35 @@ def download_whatsapp_image(media_id):
         f.write(image.content)
 
     return path
+
+
+def save_workshop_payment_proof(media_id, lead_id, media_type):
+    """Download a WhatsApp payment attachment and store it privately in B2."""
+    if not WHATSAPP_TOKEN:
+        raise RuntimeError("WhatsApp access token is not configured.")
+    headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}"}
+    metadata_response = requests.get(f"https://graph.facebook.com/v18.0/{media_id}", headers=headers, timeout=20)
+    metadata_response.raise_for_status()
+    metadata = metadata_response.json()
+    media_url = metadata.get("url")
+    content_type = (metadata.get("mime_type") or "").lower()
+    allowed_types = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "application/pdf": "pdf"}
+    if not media_url or content_type not in allowed_types:
+        raise ValueError("Unsupported payment proof file type.")
+    file_response = requests.get(media_url, headers=headers, timeout=30)
+    file_response.raise_for_status()
+    file_bytes = file_response.content
+    if not file_bytes or len(file_bytes) > 10 * 1024 * 1024:
+        raise ValueError("Payment proof is empty or exceeds 10 MB.")
+    object_key = f"workshop-payment-proofs/{lead_id}/{media_id}.{allowed_types[content_type]}"
+    client = get_b2_client()
+    client.put_object(Bucket=B2_BUCKET_NAME, Key=object_key, Body=file_bytes, ContentType=content_type, ServerSideEncryption="AES256")
+    signed_url = client.generate_presigned_url(
+        ClientMethod="get_object",
+        Params={"Bucket": B2_BUCKET_NAME, "Key": object_key},
+        ExpiresIn=7 * 24 * 60 * 60
+    )
+    return {"reference": f"b2://{B2_BUCKET_NAME}/{object_key}", "admin_url": signed_url}
 
 
 def save_marketplace_whatsapp_image(product_id, media_id):
@@ -2848,6 +2878,79 @@ def route_employee(message):
 # WEBHOOK
 # =========================
 
+def send_workshop_followup_template(phone, template_name, language, parameters):
+    """Send an approved WhatsApp template with the two workshop reminder parameters."""
+    url = f"https://graph.facebook.com/v18.0/{PHONE_NUMBER_ID}/messages"
+    payload = {
+        "messaging_product": "whatsapp",
+        "to": phone.replace("+", ""),
+        "type": "template",
+        "template": {
+            "name": template_name,
+            "language": {"code": language},
+            "components": [{
+                "type": "body",
+                "parameters": [
+                    {"type": "text", "text": str(parameters[0])},
+                    {"type": "text", "text": str(parameters[1])}
+                ]
+            }]
+        }
+    }
+    try:
+        response = requests.post(
+            url,
+            headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}", "Content-Type": "application/json"},
+            json=payload,
+            timeout=20
+        )
+        print("WORKSHOP FOLLOWUP TEMPLATE:", response.status_code, response.text[:1000])
+        if response.status_code not in (200, 201):
+            return False
+        try:
+            data = response.json()
+            message_id = data.get("messages", [{}])[0].get("id")
+            if message_id:
+                conn = get_db()
+                try:
+                    c = conn.cursor()
+                    c.execute("""
+                        INSERT INTO template_messages (phone,template_name,whatsapp_message_id,status)
+                        VALUES (%s,%s,%s,'accepted')
+                        ON CONFLICT (whatsapp_message_id) DO UPDATE
+                        SET status='accepted',updated_at=CURRENT_TIMESTAMP
+                    """, (phone, template_name, message_id))
+                    conn.commit()
+                finally:
+                    release_db(conn)
+        except Exception as e:
+            print("WORKSHOP TEMPLATE LOG ERROR:", e)
+        return True
+    except Exception as e:
+        print("WORKSHOP TEMPLATE SEND ERROR:", e)
+        return False
+
+
+@app.route("/internal/workshop-followups", methods=["POST"])
+def internal_workshop_followups():
+    secret = os.getenv("WORKSHOP_FOLLOWUP_SECRET", "").strip()
+    supplied = request.headers.get("Authorization", "")
+    if not secret or supplied != f"Bearer {secret}":
+        return jsonify({"error": "unauthorized"}), 401
+    template_name = os.getenv("WORKSHOP_FOLLOWUP_TEMPLATE_NAME", "").strip()
+    language = os.getenv("WORKSHOP_FOLLOWUP_TEMPLATE_LANGUAGE", "en").strip()
+    try:
+        result = process_workshop_followups(
+            send_workshop_followup_template,
+            template_name,
+            language
+        )
+        return jsonify({"status": "ok", **result}), 200
+    except Exception as e:
+        print("WORKSHOP FOLLOWUP JOB ERROR:", e)
+        return jsonify({"status": "error", "message": "follow-up job failed"}), 500
+
+
 @app.route("/webhook", methods=["GET"])
 def verify():
     mode = request.args.get("hub.mode")
@@ -2924,9 +3027,15 @@ def webhook():
             else:
                 incoming = ""
 
+        elif msg_type in ("image", "document", "audio", "video", "sticker"):
+            media = message.get(msg_type, {}) or {}
+            caption = (media.get("caption") or "").strip()
+            media_id = media.get("id") or ""
+            incoming = caption or (f"[{msg_type} attachment received; media id: {media_id}]" if media_id else f"[{msg_type} attachment received]")
+
         else:
             incoming = ""
-            
+
         text = incoming.lower().strip()
 
         if already_processed_message(message_id, phone, incoming):
@@ -2938,6 +3047,18 @@ def webhook():
 
     except Exception:
         return "OK", 200
+
+    # Facebook Click-to-WhatsApp workshop enquiries are handled before
+    # ordinary conversation states so the correct advert/event is retained.
+    if handle_facebook_workshop_message(
+        phone=phone,
+        message=message,
+        incoming=incoming,
+        send_message=send_message,
+        admin_numbers=ADMIN_NUMBERS,
+        media_uploader=save_workshop_payment_proof,
+    ):
+        return jsonify({"status": "ok"})
 
     create_user(phone)
     user = get_user(phone)
@@ -3252,6 +3373,76 @@ def webhook():
     # UNIFIED ADMIN APPROVAL COMMAND
     # ==========================================
 
+    if phone in ADMIN_NUMBERS and incoming.strip().upper() in ("ADREPORT", "AD LEADS", "FACEBOOK LEADS"):
+        try:
+            rows = facebook_lead_report(30)
+            if not rows:
+                send_message(phone, "No Facebook workshop leads found in the last 30 days.")
+            else:
+                lines = ["📊 *FACEBOOK WORKSHOP LEADS — LAST 30 DAYS*"]
+                for ad_id,campaign,event_title,leads,approved in rows:
+                    lines.append(f"\\n*{event_title}*\\nCampaign: {campaign or '-'}\\nAd ID: {ad_id}\\nLeads: {leads}\\nDeposits approved: {approved}")
+                send_message(phone, "\\n".join(lines))
+        except Exception as e:
+            print("FACEBOOK LEAD REPORT ERROR:", e)
+            send_message(phone, "Could not generate the Facebook lead report. Check that the database migration has been applied.")
+        return jsonify({"status": "ok"})
+
+    # Facebook advert campaign administration
+    if phone in ADMIN_NUMBERS and incoming.strip().upper().startswith("ADMAP "):
+        parts = incoming.strip().split(maxsplit=3)
+        if len(parts) < 3 or not parts[1].isdigit():
+            send_message(phone, "Use: ADMAP EVENT_ID FACEBOOK_AD_ID [Campaign name]")
+            return jsonify({"status": "ok"})
+        try:
+            event_id = int(parts[1])
+            ad_id = parts[2].strip()
+            campaign_name = parts[3].strip() if len(parts) > 3 else None
+            conn = get_db()
+            c = conn.cursor()
+            c.execute("SELECT title FROM training_events WHERE id=%s", (event_id,))
+            event_row = c.fetchone()
+            if not event_row:
+                release_db(conn)
+                send_message(phone, f"Workshop event ID {event_id} was not found.")
+                return jsonify({"status": "ok"})
+            c.execute("""
+                INSERT INTO facebook_workshop_ad_campaigns (facebook_ad_id,event_id,campaign_name,active)
+                VALUES (%s,%s,%s,TRUE)
+                ON CONFLICT (facebook_ad_id) DO UPDATE
+                SET event_id=EXCLUDED.event_id,campaign_name=EXCLUDED.campaign_name,
+                    active=TRUE,updated_at=CURRENT_TIMESTAMP
+            """, (ad_id,event_id,campaign_name))
+            conn.commit()
+            release_db(conn)
+            send_message(phone, f"✅ Facebook advert mapped.\\nAd ID: {ad_id}\\nWorkshop: {event_row[0]} (Event {event_id})")
+        except Exception as e:
+            print("FACEBOOK AD MAP ERROR:", e)
+            send_message(phone, "Could not save this advert mapping. Check the database migration and try again.")
+        return jsonify({"status": "ok"})
+
+    if phone in ADMIN_NUMBERS and incoming.strip().upper() == "ADLIST":
+        conn = get_db()
+        try:
+            c = conn.cursor()
+            c.execute("""
+                SELECT a.facebook_ad_id,a.event_id,e.title,a.campaign_name,a.active
+                FROM facebook_workshop_ad_campaigns a
+                JOIN training_events e ON e.id=a.event_id
+                ORDER BY a.created_at DESC
+            """)
+            rows = c.fetchall()
+        finally:
+            release_db(conn)
+        if rows:
+            lines = ["📣 *FACEBOOK AD MAPPINGS*"]
+            for ad_id,event_id,title,campaign_name,active in rows:
+                lines.append(f"\\nAd: {ad_id}\\nEvent {event_id}: {title}\\nCampaign: {campaign_name or '-'}\\nStatus: {'Active' if active else 'Paused'}")
+            send_message(phone, "\\n".join(lines))
+        else:
+            send_message(phone, "No Facebook adverts have been mapped yet.\\nUse: ADMAP EVENT_ID FACEBOOK_AD_ID [Campaign name]")
+        return jsonify({"status": "ok"})
+
     if phone in ADMIN_NUMBERS and incoming.strip().lower().startswith("approve "):
 
         parts = incoming.strip().split()
@@ -3385,14 +3576,43 @@ def webhook():
             row = c.fetchone()
 
             if not row:
+                c.execute("""
+                    SELECT phone,event_id,full_name,booking_number
+                    FROM facebook_workshop_leads
+                    WHERE booking_number=%s AND status='deposit_submitted'
+                    LIMIT 1
+                """, (booking,))
+                fb_row = c.fetchone()
+                if fb_row:
+                    student_phone, fb_event_id, full_name, booking = fb_row
+                    c.execute("SELECT title,fee,deposit FROM training_events WHERE id=%s", (fb_event_id,))
+                    fb_event = c.fetchone()
+                    c.execute("""
+                        UPDATE facebook_workshop_leads
+                        SET status='deposit_approved',updated_at=CURRENT_TIMESTAMP
+                        WHERE booking_number=%s
+                    """, (booking,))
+                    conn.commit()
+                    release_db(conn)
+                    event_title = fb_event[0] if fb_event else "ProSkill workshop"
+                    fee = float(fb_event[1] or 0) if fb_event else 0
+                    deposit = float(fb_event[2] or 0) if fb_event else 0
+                    balance = max(0, fee - deposit)
+                    send_message(
+                        student_phone,
+                        f"🎉 *DEPOSIT APPROVED!*\\n\\n"
+                        f"Hello {full_name}, your deposit of ${deposit:g} for *{event_title}* has been approved.\\n\\n"
+                        f"🎟 Booking: {booking}\\n"
+                        f"💵 Balance due on training day: ${balance:g}\\n\\n"
+                        "Your booking is confirmed. We look forward to seeing you."
+                    )
+                    send_message(phone, f"✅ Facebook workshop deposit approved.\\nBooking: {booking}\\nStudent: {full_name}\\nWorkshop: {event_title}")
+                    return jsonify({"status": "ok"})
                 release_db(conn)
-
                 send_message(
                     phone,
-                    f"❌ Booking number not found.\n\n"
-                    f"Booking: {booking}"
+                    f"❌ Booking number not found or deposit is not awaiting approval.\\n\\nBooking: {booking}"
                 )
-
                 return jsonify({"status": "ok"})
 
 
