@@ -3264,6 +3264,61 @@ def webhook():
     # UNIFIED ADMIN APPROVAL COMMAND
     # ==========================================
 
+    # Facebook advert campaign administration
+    if phone in ADMIN_NUMBERS and incoming.strip().upper().startswith("ADMAP "):
+        parts = incoming.strip().split(maxsplit=3)
+        if len(parts) < 3 or not parts[1].isdigit():
+            send_message(phone, "Use: ADMAP EVENT_ID FACEBOOK_AD_ID [Campaign name]")
+            return jsonify({"status": "ok"})
+        try:
+            event_id = int(parts[1])
+            ad_id = parts[2].strip()
+            campaign_name = parts[3].strip() if len(parts) > 3 else None
+            conn = get_db()
+            c = conn.cursor()
+            c.execute("SELECT title FROM training_events WHERE id=%s", (event_id,))
+            event_row = c.fetchone()
+            if not event_row:
+                release_db(conn)
+                send_message(phone, f"Workshop event ID {event_id} was not found.")
+                return jsonify({"status": "ok"})
+            c.execute("""
+                INSERT INTO facebook_workshop_ad_campaigns (facebook_ad_id,event_id,campaign_name,active)
+                VALUES (%s,%s,%s,TRUE)
+                ON CONFLICT (facebook_ad_id) DO UPDATE
+                SET event_id=EXCLUDED.event_id,campaign_name=EXCLUDED.campaign_name,
+                    active=TRUE,updated_at=CURRENT_TIMESTAMP
+            """, (ad_id,event_id,campaign_name))
+            conn.commit()
+            release_db(conn)
+            send_message(phone, f"✅ Facebook advert mapped.\\nAd ID: {ad_id}\\nWorkshop: {event_row[0]} (Event {event_id})")
+        except Exception as e:
+            print("FACEBOOK AD MAP ERROR:", e)
+            send_message(phone, "Could not save this advert mapping. Check the database migration and try again.")
+        return jsonify({"status": "ok"})
+
+    if phone in ADMIN_NUMBERS and incoming.strip().upper() == "ADLIST":
+        conn = get_db()
+        try:
+            c = conn.cursor()
+            c.execute("""
+                SELECT a.facebook_ad_id,a.event_id,e.title,a.campaign_name,a.active
+                FROM facebook_workshop_ad_campaigns a
+                JOIN training_events e ON e.id=a.event_id
+                ORDER BY a.created_at DESC
+            """)
+            rows = c.fetchall()
+        finally:
+            release_db(conn)
+        if rows:
+            lines = ["📣 *FACEBOOK AD MAPPINGS*"]
+            for ad_id,event_id,title,campaign_name,active in rows:
+                lines.append(f"\\nAd: {ad_id}\\nEvent {event_id}: {title}\\nCampaign: {campaign_name or '-'}\\nStatus: {'Active' if active else 'Paused'}")
+            send_message(phone, "\\n".join(lines))
+        else:
+            send_message(phone, "No Facebook adverts have been mapped yet.\\nUse: ADMAP EVENT_ID FACEBOOK_AD_ID [Campaign name]")
+        return jsonify({"status": "ok"})
+
     if phone in ADMIN_NUMBERS and incoming.strip().lower().startswith("approve "):
 
         parts = incoming.strip().split()
