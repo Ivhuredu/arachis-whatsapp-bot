@@ -3049,8 +3049,19 @@ def webhook():
     except Exception:
         return "OK", 200
 
+    # Admin event commands and active wizard replies must be intercepted
+    # before Facebook lead routing and user lookup. Admins may not have a
+    # customer record, and an admin message must never fall through to AI.
+    if handle_admin_training_event(
+        phone=phone,
+        incoming=incoming,
+        admin_numbers=ADMIN_NUMBERS,
+        send_message=send_message,
+    ):
+        return jsonify({"status": "ok"})
+
     # Facebook Click-to-WhatsApp workshop enquiries are handled before
-    # ordinary conversation states so the correct advert/event is retained.
+    # ordinary customer conversation states so the correct advert/event is retained.
     if handle_facebook_workshop_message(
         phone=phone,
         message=message,
@@ -3065,15 +3076,6 @@ def webhook():
     user = get_user(phone)
     if not user:
         return "OK", 200
-
-    # Admin event wizard is handled before normal conversation states.
-    if handle_admin_training_event(
-        phone=phone,
-        incoming=incoming,
-        admin_numbers=ADMIN_NUMBERS,
-        send_message=send_message,
-    ):
-        return jsonify({"status": "ok"})
 
     # Admin marketplace moderation commands must bypass conversation states.
     if incoming.startswith("approve product ") and phone in ADMIN_NUMBERS:
