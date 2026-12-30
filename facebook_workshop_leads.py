@@ -225,9 +225,10 @@ def process_workshop_followups(send_template, template_name, language="en", limi
             FROM facebook_workshop_leads
             WHERE status IN ('awaiting_name','awaiting_location','awaiting_confirmation')
               AND reminder_stage < 2
-              AND updated_at <= CURRENT_TIMESTAMP - INTERVAL '24 hours'
               AND (
-                OR (reminder_stage=1 AND updated_at <= CURRENT_TIMESTAMP - INTERVAL '48 hours')
+                (reminder_stage=0 AND created_at <= CURRENT_TIMESTAMP - INTERVAL '24 hours')
+                OR
+                (reminder_stage=1 AND last_reminder_at <= CURRENT_TIMESTAMP - INTERVAL '48 hours')
               )
             ORDER BY created_at ASC
             LIMIT %s
