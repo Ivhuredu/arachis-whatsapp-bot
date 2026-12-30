@@ -54,14 +54,14 @@ def _send_event_intro(phone, event, send_message):
     products = event["products"] or "Details available on request"
     send_message(
         phone,
-        "👋 Thank you for enquiring about ProSkill Practical Training!\\n\\n"
-        f"🎓 *{event['title']}*\\n"
-        f"📍 {event['city']} — {event['venue']}\\n"
-        f"📅 {event['date']}\\n"
-        f"🕒 {event['time']}\\n"
-        f"🧪 Products: {products}\\n\\n"
-        f"Training fee: ${event['fee']:g}\\n"
-        f"Booking deposit: ${event['deposit']:g}\\n\\n"
+        "👋 Thank you for enquiring about ProSkill Practical Training!\n\n"
+        f"🎓 *{event['title']}*\n"
+        f"📍 {event['city']} — {event['venue']}\n"
+        f"📅 {event['date']}\n"
+        f"🕒 {event['time']}\n"
+        f"🧪 Products: {products}\n\n"
+        f"Training fee: ${event['fee']:g}\n"
+        f"Booking deposit: ${event['deposit']:g}\n\n"
         "May I have your full name?"
     )
 
@@ -148,7 +148,7 @@ def handle_facebook_workshop_message(phone, message, incoming, send_message, adm
             conn.commit()
         finally:
             release_db(conn)
-        send_message(phone, f"Thank you.\\n\\nWorkshop: *{event['title']}*\\nLocation: {event['city']}\\nDate: {event['date']}\\nFee: ${event['fee']:g}\\nDeposit: ${event['deposit']:g}\\n\\nReply *YES* if you would like to reserve a place, or *NO* if you are not proceeding.")
+        send_message(phone, f"Thank you.\n\nWorkshop: *{event['title']}*\nLocation: {event['city']}\nDate: {event['date']}\nFee: ${event['fee']:g}\nDeposit: ${event['deposit']:g}\n\nReply *YES* if you would like to reserve a place, or *NO* if you are not proceeding.")
         return True
 
     if status == "awaiting_confirmation":
@@ -178,7 +178,7 @@ def handle_facebook_workshop_message(phone, message, incoming, send_message, adm
             conn.commit()
         finally:
             release_db(conn)
-        send_message(phone, f"🎟 *Your workshop booking reference:* {booking}\\n\\nPlease pay the deposit of *${event['deposit']:g}* using the EcoCash details supplied by ProSkill admin, then forward your EcoCash confirmation SMS here. Your place is reserved after admin verifies the payment.")
+        send_message(phone, f"🎟 *Your workshop booking reference:* {booking}\n\nPlease pay the deposit of *${event['deposit']:g}* using the EcoCash details supplied by ProSkill admin, then forward your EcoCash confirmation SMS here. Your place is reserved after admin verifies the payment.")
         return True
 
     if status == "awaiting_deposit":
@@ -191,7 +191,7 @@ def handle_facebook_workshop_message(phone, message, incoming, send_message, adm
             release_db(conn)
         admins = admin_numbers or ADMIN_NUMBERS
         for admin in admins:
-            send_message(admin, f"💳 *FACEBOOK WORKSHOP DEPOSIT SUBMITTED*\\n\\nBooking: {booking}\\nName: {full_name}\\nPhone: {phone}\\nWorkshop: {event['title']}\\nProof: {value[:1200]}\\n\\nApproval integration is pending; verify the payment in the admin dashboard.")
+            send_message(admin, f"💳 *FACEBOOK WORKSHOP DEPOSIT SUBMITTED*\n\nBooking: {booking}\nName: {full_name}\nPhone: {phone}\nWorkshop: {event['title']}\nProof: {value[:1200]}\n\nApproval integration is pending; verify the payment in the admin dashboard.")
         send_message(phone, "Thank you. Your deposit proof has been sent to ProSkill for verification. We will confirm once it has been checked.")
         return True
 
