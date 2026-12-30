@@ -88,6 +88,15 @@ def handle_facebook_workshop_message(phone, message, incoming, send_message, adm
             if not event or event["status"] not in ("open", "registration open", "active"):
                 send_message(phone, "Thank you for your interest. Registration for this workshop is not currently open. Please reply TRAINING for upcoming workshops.")
                 return True
+            # Keep one active conversation per WhatsApp number. If the person
+            # clicks a different workshop advert, close the earlier unbooked
+            # enquiry so subsequent replies are not attached to the wrong event.
+            c.execute("""
+                UPDATE facebook_workshop_leads
+                SET status='superseded',updated_at=CURRENT_TIMESTAMP
+                WHERE phone=%s
+                  AND status IN ('awaiting_name','awaiting_location','awaiting_confirmation')
+            """, (phone,))
             c.execute("""
                 INSERT INTO facebook_workshop_leads
                     (phone,event_id,facebook_ad_id,status,created_at,updated_at)
@@ -214,10 +223,10 @@ def process_workshop_followups(send_template, template_name, language="en", limi
         c.execute("""
             SELECT id,phone,COALESCE(full_name,'there'),event_id,reminder_stage
             FROM facebook_workshop_leads
-            WHERE status IN ('awaiting_location','awaiting_confirmation')
+            WHERE status IN ('awaiting_name','awaiting_location','awaiting_confirmation')
               AND reminder_stage < 2
+              AND updated_at <= CURRENT_TIMESTAMP - INTERVAL '24 hours'
               AND (
-                (reminder_stage=0 AND created_at <= CURRENT_TIMESTAMP - INTERVAL '24 hours')
                 OR (reminder_stage=1 AND updated_at <= CURRENT_TIMESTAMP - INTERVAL '48 hours')
               )
             ORDER BY created_at ASC
