@@ -106,6 +106,19 @@ def handle_facebook_workshop_message(phone, message, incoming, send_message, adm
             conn.commit()
         finally:
             release_db(conn)
+        # Notify admins immediately when a new mapped Facebook advert enquiry arrives.
+        admins = admin_numbers or ADMIN_NUMBERS
+        for admin in admins:
+            send_message(
+                admin,
+                "📣 *NEW FACEBOOK WORKSHOP ENQUIRY*\\n\\n"
+                f"Workshop: {event['title']}\\n"
+                f"City: {event['city']}\\n"
+                f"Customer WhatsApp: {phone}\\n"
+                f"Facebook Ad ID: {source_id}\\n"
+                f"Campaign: {campaign_name or 'Not supplied'}\\n"
+                "Customer status: New enquiry — name not yet collected."
+            )
         _send_event_intro(phone, event, send_message)
         return True
 
