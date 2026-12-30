@@ -77,13 +77,15 @@ def handle_facebook_workshop_message(phone, message, incoming, send_message, adm
         try:
             c = conn.cursor()
             c.execute("""
-                SELECT event_id, active FROM facebook_workshop_ad_campaigns
+                SELECT event_id, active, campaign_name
+                FROM facebook_workshop_ad_campaigns
                 WHERE facebook_ad_id=%s LIMIT 1
             """, (source_id,))
             campaign = c.fetchone()
             if not campaign or not campaign[1]:
                 send_message(phone, "Thank you for contacting ProSkill. This advert is not currently linked to an active workshop. Please reply TRAINING for current workshop information.")
                 return True
+            campaign_name = campaign[2]
             event = _event_by_id(campaign[0])
             if not event or event["status"] not in ("open", "registration open", "active"):
                 send_message(phone, "Thank you for your interest. Registration for this workshop is not currently open. Please reply TRAINING for upcoming workshops.")
