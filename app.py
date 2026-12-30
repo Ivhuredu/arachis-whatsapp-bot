@@ -265,6 +265,35 @@ def download_whatsapp_image(media_id):
     return path
 
 
+def save_workshop_payment_proof(media_id, lead_id, media_type):
+    """Download a WhatsApp payment attachment and store it privately in B2."""
+    if not WHATSAPP_TOKEN:
+        raise RuntimeError("WhatsApp access token is not configured.")
+    headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}"}
+    metadata_response = requests.get(f"https://graph.facebook.com/v18.0/{media_id}", headers=headers, timeout=20)
+    metadata_response.raise_for_status()
+    metadata = metadata_response.json()
+    media_url = metadata.get("url")
+    content_type = (metadata.get("mime_type") or "").lower()
+    allowed_types = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "application/pdf": "pdf"}
+    if not media_url or content_type not in allowed_types:
+        raise ValueError("Unsupported payment proof file type.")
+    file_response = requests.get(media_url, headers=headers, timeout=30)
+    file_response.raise_for_status()
+    file_bytes = file_response.content
+    if not file_bytes or len(file_bytes) > 10 * 1024 * 1024:
+        raise ValueError("Payment proof is empty or exceeds 10 MB.")
+    object_key = f"workshop-payment-proofs/{lead_id}/{media_id}.{allowed_types[content_type]}"
+    client = get_b2_client()
+    client.put_object(Bucket=B2_BUCKET_NAME, Key=object_key, Body=file_bytes, ContentType=content_type, ServerSideEncryption="AES256")
+    signed_url = client.generate_presigned_url(
+        ClientMethod="get_object",
+        Params={"Bucket": B2_BUCKET_NAME, "Key": object_key},
+        ExpiresIn=7 * 24 * 60 * 60
+    )
+    return {"reference": f"b2://{B2_BUCKET_NAME}/{object_key}", "admin_url": signed_url}
+
+
 def save_marketplace_whatsapp_image(product_id, media_id):
     """
     Copy a seller's WhatsApp image into the private Backblaze bucket.
@@ -3027,6 +3056,7 @@ def webhook():
         incoming=incoming,
         send_message=send_message,
         admin_numbers=ADMIN_NUMBERS,
+        media_uploader=save_workshop_payment_proof,
     ):
         return jsonify({"status": "ok"})
 
